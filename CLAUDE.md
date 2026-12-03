@@ -1,7 +1,7 @@
 # LE STUDIO · Social OS (contexto para Claude Code)
 
 PWA de gestión de clientes y marcas para la agencia LE STUDIO (marketing + IA). Dueño: habla español (Madrid).
-Producción: https://social.lestudio-crea.com (Cloudflare Pages) · Backend: Supabase (proyecto nmoxldfgnugoeyawlzhr).
+Producción: https://social.lestudio-crea.com (Cloudflare Pages) · Backend: Supabase (proyecto ficuzbnlhyceatnjrnaj).
 Objetivo a medio plazo: convertirlo en MVP vendible a otras agencias de redes sociales (multi-agencia).
 
 ## Stack y reglas

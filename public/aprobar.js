@@ -1,6 +1,6 @@
 // LE STUDIO · Aprobación por enlace (sin contraseña). Solo usa 2 funciones públicas de la BD.
 document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-const URL_ = 'https://nmoxldfgnugoeyawlzhr.supabase.co', KEY = 'sb_publishable_cvbOwwc3rhoh0Ye77lz8Lw_h9UgqEVx';
+const URL_ = 'https://ficuzbnlhyceatnjrnaj.supabase.co', KEY = 'sb_publishable_Y0xXglHtvsFTqXEBBpx3fg_qHZipxip';
 const $ = s => document.querySelector(s), root = $('#ap');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const safeUrl = u => (/^https:\/\//i.test(u || '') ? u : '');
