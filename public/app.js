@@ -3,8 +3,8 @@
 // Un solo fichero, sin dependencias. Supabase (Auth + PostgREST + Storage).
 // ============================================================================
 const VERSION = '2.7.0';
-const SUPABASE_URL = 'https://nmoxldfgnugoeyawlzhr.supabase.co';
-const ANON_KEY = 'sb_publishable_cvbOwwc3rhoh0Ye77lz8Lw_h9UgqEVx';
+const SUPABASE_URL = 'https://ficuzbnlhyceatnjrnaj.supabase.co';
+const ANON_KEY = 'sb_publishable_Y0xXglHtvsFTqXEBBpx3fg_qHZipxip';
 const SKEY = 'ls-social-session-v25';
 const PAGE = 1000;
 
