@@ -2,7 +2,7 @@
 // LE STUDIO · Social OS  v2.7.0
 // Un solo fichero, sin dependencias. Supabase (Auth + PostgREST + Storage).
 // ============================================================================
-const VERSION = '2.7.0';
+const VERSION = '2.8.0';
 const SUPABASE_URL = 'https://ficuzbnlhyceatnjrnaj.supabase.co';
 const ANON_KEY = 'sb_publishable_Y0xXglHtvsFTqXEBBpx3fg_qHZipxip';
 const SKEY = 'ls-social-session-v25';
@@ -333,7 +333,7 @@ function attentionItems() {
 // ============================================================================
 // VISTAS
 // ============================================================================
-const head = (t, s = '', act = '') => `<div class="header"><div><div class="eyebrow">LE STUDIO SOCIAL OS</div><h1>${esc(t)}</h1>${s ? `<div class="subtle">${esc(s)}</div>` : ''}</div>${act ? `<div class="header-actions">${act}</div>` : ''}</div>`;
+const head = (t, s = '', act = '') => `<div class="header"><div><h1>${esc(t)}</h1>${s ? `<div class="subtle">${esc(s)}</div>` : ''}</div>${act ? `<div class="header-actions">${act}</div>` : ''}</div>`;
 const secHead = (t, s = '', act = '') => `<div class="sec-head"><div><h2>${esc(t)}</h2>${s ? `<p class="subtle">${esc(s)}</p>` : ''}</div>${act ? `<div class="actions">${act}</div>` : ''}</div>`;
 const empty = (s, extra = '') => `<div class="empty">${esc(s)}${extra}</div>`;
 const stat = (v, l, tone = '') => `<div class="card stat ${tone}"><strong>${v}</strong><span>${esc(l)}</span></div>`;
@@ -425,7 +425,7 @@ const TITLES = { home: 'Inicio', clients: 'Clientes', brands: 'Marcas', workspac
 function renderChrome() {
   const nav = navModel(), admin = isAdmin(), b = currentBrand();
   const btn = (n, tab) => `<button data-act="nav" data-page="${n.page}" ${n.section ? `data-section="${n.section}"` : ''} class="${isActiveNav(n) ? 'active' : ''}" ${isActiveNav(n) ? 'aria-current="page"' : ''}><span class="ico">${ic(n.icon, tab ? 24 : 20)}${n.badge ? `<b class="badge">${n.badge}</b>` : ''}</span><span class="lb">${esc(tab ? n.label : (n.long || n.label))}</span></button>`;
-  $('#nav').innerHTML = nav.map(n => btn(n, false)).join('');
+  $('#nav').innerHTML = nav.map((n, i) => (admin && !n.tab && i && nav[i - 1].tab ? '<div class="nav-label">Gestión</div>' : '') + btn(n, false)).join('');
   $('#tabbar').innerHTML = nav.filter(n => n.tab).map(n => btn(n, true)).join('') + `<button data-act="more" class="${nav.some(n => !n.tab && isActiveNav(n)) ? 'active' : ''}"><span class="ico">${ic('more', 24)}</span><span class="lb">Más</span></button>`;
   $('#theme-btn').innerHTML = ic(themePref() === 'dark' ? 'moon' : 'sun', 20); $('#theme-btn').title = 'Tema: ' + ({ auto: 'automático', light: 'claro', dark: 'oscuro' })[themePref()];
   $('#current-user').textContent = (state.session?.user?.email || '') + ' · v' + VERSION;
@@ -532,8 +532,11 @@ function viewWorkspace() {
   if (!b) return head('Selecciona una marca', 'Elige una marca arriba o desde Marcas.');
   const posts = state.content.filter(x => x.brand_id === b.id), ids = new Set(posts.map(p => p.id));
   const pend = pendingApprovals().filter(a => ids.has(a.content_id)).length;
-  const tabs = [['overview', 'Resumen'], ['content', 'Contenido'], ['reviews', 'Aprobaciones', pend], ['calendar', 'Calendario'], ['plan', 'Plan'], ['metrics', 'Métricas'], ['billing', 'Facturación'], ...(admin ? [['references', 'Referencias'], ['tasks', 'Tareas'], ['identity', 'Identidad']] : [])];
-  if (!tabs.some(t => t[0] === state.section)) state.section = 'overview';
+  const mainTabs = [['overview', 'Resumen'], ['calendar', 'Calendario'], ['content', 'Contenido'], ['reviews', 'Aprobaciones', pend], ['plan', 'Plan'], ['metrics', 'Métricas'], ['billing', 'Facturación']];
+  const moreTabs = admin ? [['references', 'Referencias'], ['tasks', 'Tareas'], ['identity', 'Identidad']] : [];
+  if (![...mainTabs, ...moreTabs].some(t => t[0] === state.section)) state.section = 'overview';
+  const inMore = moreTabs.find(t => t[0] === state.section);
+  const tabs = [...mainTabs, ...(admin ? [inMore || ['__more', 'Más']] : [])];
   const c = state.clients.find(x => x.id === b.client_id);
   let body;
   switch (state.section) {
@@ -548,8 +551,8 @@ function viewWorkspace() {
     case 'identity': body = `<div class="brand-metadata"><div class="panel"><h3 class="section-title">Sistema de marca</h3><p>Color principal: <span class="swatch" style="background:${colorSafe(b.primary_color)}"></span> ${esc(b.primary_color || 'Sin definir')}</p><p>Color secundario: ${esc(b.secondary_color || 'Sin definir')}</p><p>Personalidad: ${esc(b.brand_voice || 'Sin definir')}</p></div><div class="panel"><h3 class="section-title">Información</h3><p>Cliente: ${esc(c?.name || '—')}</p><p>Web: ${b.website_url ? `<a href="${esc(safeUrl(b.website_url))}" target="_blank" rel="noopener noreferrer">Abrir sitio ↗</a>` : '—'}</p><p>Instagram: ${esc(b.instagram_url || '—')}</p><p><button class="secondary" data-act="invite" data-id="${esc(b.id)}">Invitar cliente</button></p></div></div>`; break;
     default: body = viewOverview(b, posts, pend);
   }
-  return `<section class="workspace-hero"><div class="workspace-identity"><div class="workspace-logo">${b.logo_url ? `<img src="${esc(safeUrl(b.logo_url))}" alt="Logo ${esc(b.name)}" referrerpolicy="no-referrer">` : esc(b.name.slice(0, 2).toUpperCase())}</div><div><div class="eyebrow">ESPACIO DE MARCA</div><h1>${esc(b.name)}</h1><p>${esc(b.description || 'Tu identidad, tus ideas y tus próximos pasos.')}</p></div></div>${admin ? `<button class="secondary" data-act="modal" data-type="brand" data-id="${esc(b.id)}">Editar identidad</button>` : ''}</section>`
-    + `<div class="tabs brand-tabs" role="tablist">${tabs.map(([id, label, n]) => `<button role="tab" data-act="section" data-id="${id}" class="${state.section === id ? 'active' : ''}" aria-selected="${state.section === id}">${label}${n ? `<b class="badge">${n}</b>` : ''}</button>`).join('')}</div><div class="workspace-body">${body}</div>`;
+  return `<section class="workspace-hero"><div class="workspace-identity"><div class="workspace-logo">${b.logo_url ? `<img src="${esc(safeUrl(b.logo_url))}" alt="Logo ${esc(b.name)}" referrerpolicy="no-referrer">` : esc(b.name.slice(0, 2).toUpperCase())}</div><div><h1>${esc(b.name)}</h1><p>${esc(c?.name || b.description || 'Espacio de marca')}</p></div></div>${admin ? `<div class="actions"><button class="secondary" data-act="modal" data-type="brand" data-id="${esc(b.id)}">Editar</button><button class="primary" data-act="new-menu">+ Nuevo</button></div>` : ''}</section>`
+    + `<div class="tabs brand-tabs" role="tablist">${tabs.map(([id, label, n]) => `<button role="tab" data-act="${id === '__more' ? 'tabs-more' : 'section'}" data-id="${id}" class="${state.section === id ? 'active' : ''}" aria-selected="${state.section === id}">${label}${id === '__more' ? ' ▾' : ''}${n ? `<b class="badge">${n}</b>` : ''}</button>`).join('')}</div><div class="workspace-body">${body}</div>`;
 }
 
 function viewOverview(b, posts, pend) {
@@ -559,7 +562,7 @@ function viewOverview(b, posts, pend) {
   if (p && per && !fin.error) { const pr = planProgress(p, per); pct = pr.length ? Math.round(pr.reduce((s, v) => s + v.ratio, 0) / pr.length * 100) + '%' : '—'; }
   const next = posts.filter(x => x.scheduled_at && localDay(x.scheduled_at) >= today).sort((a, c) => a.scheduled_at.localeCompare(c.scheduled_at)).slice(0, 5);
   const pending = state.approvals.filter(a => a.status === 'pending' && posts.some(x => x.id === a.content_id));
-  return (admin ? `<div class="quick"><button class="secondary" data-act="modal" data-type="content">+ Contenido</button><button class="secondary" data-act="modal" data-type="task">+ Tarea</button><button class="secondary" data-act="modal" data-type="reference">+ Referencia</button><button class="secondary" data-act="f" data-f="new-metric">+ Métrica</button></div>` : '')
+  return ''
     + `<div class="cards auto">${stat(posts.length, 'Contenidos')}${stat(pend, 'Por aprobar', pend ? 'warn' : '')}${stat(posts.filter(x => x.scheduled_at).length, 'Planificados')}${stat(pct, 'Avance del plan')}</div>`
     + `<div class="grid-two"><section class="panel"><h3 class="section-title">Próximas publicaciones</h3><div class="list">${next.map(x => rowBtn(admin ? `data-act="modal" data-type="content" data-id="${esc(x.id)}"` : 'data-act="noop"', `<span class="grow"><b>${esc(x.title)}</b><small>${esc(fmtDateTime(x.scheduled_at))} · ${esc(lbl(x.platform))}</small></span>${sPill(x.status)}`)).join('') || empty('Sin contenido planificado.')}</div></section><section class="panel"><h3 class="section-title">Pendiente de tu respuesta</h3>${approvalsBlock(pending, true)}</section></div>`;
 }
@@ -643,7 +646,7 @@ function calendarView(items) {
     cells += `<div class="day ${date === today ? 'today' : ''} ${ev.length ? 'has' : ''}" ${admin ? `data-act="cal-day" data-date="${date}" data-drop="${date}"` : ''}><span>${day}</span>${ev.slice(0, max).map(evBtn).join('')}${more}${ev.length ? `<i class="dots">${ev.slice(0, 3).map(() => '<b></b>').join('')}</i>` : ''}</div>`;
   }
   const label = new Intl.DateTimeFormat('es-ES', { month: 'long', year: 'numeric' }).format(d);
-  const bar = `<div class="toolbar cal-bar"><button class="secondary" data-act="month" data-id="-1" aria-label="Mes anterior">←</button><b class="cal-title">${esc(label)}</b><div class="actions"><button class="muted-btn" data-act="month" data-id="0">Hoy</button><button class="secondary" data-act="month" data-id="1" aria-label="Mes siguiente">→</button>${admin ? '<button class="primary" data-act="cal-add" data-date="">+ Idea</button>' : ''}</div></div>`;
+  const bar = `<div class="toolbar cal-bar"><b class="cal-title">${esc(label)}</b><div class="actions"><div class="seg cal-nav"><button data-act="month" data-id="-1" aria-label="Mes anterior">‹</button><button data-act="month" data-id="0">Hoy</button><button data-act="month" data-id="1" aria-label="Mes siguiente">›</button></div>${admin ? '<button class="primary" data-act="cal-add" data-date="">+ Idea</button>' : ''}</div></div>`;
   const grid = `<div class="calendar">${cells}</div>`;
   const agenda = `<h3 class="section-title" style="margin:22px 0 10px">Este mes</h3><div class="list agenda">${monthEvents.map(e => rowBtn(`data-act="open-content" data-id="${esc(e.id)}"`, `<span class="date-chip"><b>${new Date(e.scheduled_at).getDate()}</b><small>${new Date(e.scheduled_at).toLocaleDateString('es-ES', { weekday: 'short' })}</small></span><span class="grow"><b>${esc(e.title)}</b><small>${esc(nameBrand(e.brand_id))} · ${esc(new Date(e.scheduled_at).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }))} · ${esc(lbl(e.platform))}</small></span>${sPill(e.status)}`)).join('') || empty('Nada planificado este mes.')}</div><p class="footnote">Solo representa fechas planificadas. No publica en las redes sociales.</p>`;
   if (!admin) return bar + grid + agenda;
@@ -1228,7 +1231,9 @@ const ACTIONS = {
   noop: () => { },
   nav: el => go(el.dataset.page, el.dataset.section),
   focus: el => go('workspace', el.dataset.section || 'overview', el.dataset.brand),
-  section: el => { state.section = el.dataset.id; pushUrl(); render(); },
+  section: el => { closeModal(); state.section = el.dataset.id; pushUrl(); render(); },
+  'tabs-more': () => openModal({ title: 'Más', cls: 'sheet-only', body: `<div class="list">${[['references', 'Referencias', 'image'], ['tasks', 'Tareas', 'list'], ['identity', 'Identidad de marca', 'layers']].map(([id, t, i]) => `<button class="row" data-act="section" data-id="${id}"><span class="ico">${ic(i)}</span><span class="grow"><b>${t}</b></span><span class="row-go">${ic('chevron', 18)}</span></button>`).join('')}</div>` }),
+  'new-menu': () => openModal({ title: 'Crear', cls: 'sheet-only', body: `<div class="list">${[['content', 'Publicación', 'Idea o pieza para el calendario'], ['task', 'Tarea', 'Algo por hacer para esta marca'], ['reference', 'Referencia', 'Inspiración visual'], ['metric', 'Métrica', 'Registrar una medición']].map(([t, n, d]) => `<button class="row" ${t === 'metric' ? 'data-act="f" data-f="new-metric"' : `data-act="modal" data-type="${t}"`}><span class="grow"><b>${n}</b><small>${d}</small></span><span class="row-go">${ic('chevron', 18)}</span></button>`).join('')}</div>` }),
   more: () => openMore(),
   search: () => openSearch(),
   'copy-link': async el => { try { await navigator.clipboard.writeText(el.dataset.url); message('Enlace copiado.'); } catch { $('#link-url')?.select(); message('Selecciónalo y cópialo (Ctrl/Cmd+C).'); } },

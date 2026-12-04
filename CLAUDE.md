@@ -12,7 +12,7 @@ Objetivo a medio plazo: convertirlo en MVP vendible a otras agencias de redes so
 - Cada cambio que toque la base de datos debe venir con un SQL repetible en /sql y una guía paso a paso.
 - Al subir versión: cambia VERSION en app.js, cache en sw.js y ?v= en index.html.
 
-## Estado (v2.7.0) — proyecto Supabase NUEVO (el anterior se borró; esquema reconstruido en sql/00-esquema-base.sql, guía ACTUALIZAR-NUEVO-SUPABASE.md; sql/99-todo-en-uno.sql junta 00+01+05+06+07+08)
+## Estado (v2.8.0: rediseño premium, capa public/ui.css sobre styles.css; menú agrupado, pestañas de marca 7 + «Más», «+ Nuevo») — proyecto Supabase NUEVO (el anterior se borró; esquema reconstruido en sql/00-esquema-base.sql, guía ACTUALIZAR-NUEVO-SUPABASE.md; sql/99-todo-en-uno.sql junta 00+01+05+06+07+08)
 Hecho: navegación tipo app móvil/escritorio, tema oscuro, buscador Cmd+K, enlaces de aprobación sin contraseña (sql/05), avisos por email (sql/06 + supabase/functions/notify-outbox, pendiente de desplegar con Resend), borrar publicaciones/tareas (sql/07), plan/facturación/métricas, historial de actividad, planificador de calendario para admin (v2.7: alta rápida por día, arrastrar y soltar con ratón/dedo, bandeja «Sin fecha» + referencias, referencia → idea; ver ACTUALIZAR-v2.7.md).
 SQL ya ejecutados por el dueño: REPARAR-SUPABASE (v2.5.1), 04-arreglo-rapido (media_url), 05 (enlaces de aprobación).
 Diagnóstico real (sql/00, 13-oct-2026, vía conector Supabase):
