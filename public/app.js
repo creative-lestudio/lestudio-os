@@ -2,7 +2,7 @@
 // LE STUDIO · Social OS  v2.7.0
 // Un solo fichero, sin dependencias. Supabase (Auth + PostgREST + Storage).
 // ============================================================================
-const VERSION = '2.9.0';
+const VERSION = '3.0.0';
 const SUPABASE_URL = 'https://ficuzbnlhyceatnjrnaj.supabase.co';
 const ANON_KEY = 'sb_publishable_Y0xXglHtvsFTqXEBBpx3fg_qHZipxip';
 const SKEY = 'ls-social-session-v25';
@@ -43,6 +43,8 @@ const ICONS = {
   home: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>',
   users: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5.5a3 3 0 010 5.5M18 14.3c2 .8 3.3 2.7 3.3 5.2"/>',
   layers: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  tick: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>',
   calendar: '<rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
   wallet: '<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M16 15h2"/>',
@@ -68,15 +70,15 @@ const ic = (n, size = 22) => `<svg viewBox="0 0 24 24" width="${size}" height="$
 // ---------- estado ----------
 const state = {
   session: null, orgs: [], members: [], clients: [], brands: [], refs: [], content: [], tasks: [], approvals: [], feedback: [],
-  org: null, page: 'home', section: 'overview', brand: 'all', month: new Date(), contentView: 'board',
+  calView: 'month', calHidden: new Set(), tf: { sort: 'priority', client: 'all', brand: 'all', status: 'open' }, ff: { from: '', to: '', client: 'all', brand: 'all', status: 'all' }, notes: [], v3: false, org: null, page: 'home', section: 'overview', brand: 'all', month: new Date(), contentView: 'board',
   selPeriod: null, metricPlatform: 'instagram', activity: null, activityError: null
 };
-const fin = { plans: [], items: [], extras: [], periods: [], deliveries: [], invoices: [], payments: [], files: [], cobros: false, metrics: [], valuesTable: false, error: null };
+const fin = { plans: [], items: [], extras: [], periods: [], deliveries: [], invoices: [], payments: [], files: [], charges: [], cfiles: [], cobros: false, metrics: [], valuesTable: false, error: null };
 let lastSync = 0;
 let installPrompt = null;
 
 const resetState = () => {
-  Object.assign(state, { session: null, orgs: [], members: [], clients: [], brands: [], refs: [], content: [], tasks: [], approvals: [], feedback: [], org: null, page: 'home', section: 'overview', brand: 'all', selPeriod: null, activity: null, activityError: null });
+  Object.assign(state, { session: null, orgs: [], members: [], clients: [], brands: [], refs: [], content: [], tasks: [], approvals: [], feedback: [], notes: [], v3: false, org: null, page: 'home', section: 'overview', brand: 'all', selPeriod: null, activity: null, activityError: null });
   Object.assign(fin, { plans: [], items: [], extras: [], periods: [], deliveries: [], invoices: [], payments: [], metrics: [], valuesTable: false, error: null });
 };
 
@@ -219,6 +221,8 @@ async function loadFinance() {
       getAll('plan_invoices', 'select=*&order=created_at.desc'), getAll('plan_payments', 'select=*&order=paid_on.desc'), getAll('brand_metrics', 'select=*&order=measured_on.desc')]);
     let files = []; fin.cobros = false;
     try { files = await getAll('plan_invoice_files', 'select=*&order=created_at.asc'); fin.cobros = true; } catch { /* falta el SQL 10 */ }
+    let charges = [], cfiles = []; state.v3 = false;
+    try { [charges, cfiles] = await Promise.all([getAll('project_charges', 'select=*&order=issued_on.desc'), getAll('project_charge_files', 'select=*&order=created_at.asc')]); state.v3 = true; } catch { /* falta el SQL 11 */ }
     const vmap = new Map(values.map(v => [v.item_id, v.allocation]));
     fin.plans = scoped(plans);
     let ids = new Set(fin.plans.map(p => p.id));
@@ -231,12 +235,17 @@ async function loadFinance() {
     ids = new Set(fin.invoices.map(x => x.id));
     fin.payments = payments.filter(x => ids.has(x.invoice_id));
     fin.files = files.filter(x => ids.has(x.invoice_id));
+    const bids = new Set(state.brands.map(b => b.id));
+    fin.charges = charges.filter(x => bids.has(x.brand_id));
+    const cids2 = new Set(fin.charges.map(x => x.id));
+    fin.cfiles = cfiles.filter(x => cids2.has(x.charge_id));
+    if (isAdmin() && state.v3) { try { state.notes = (await getAll('notes', 'select=*&order=created_at.desc')).filter(n => !n.brand_id || bids.has(n.brand_id)); } catch { state.notes = []; } } else state.notes = [];
     fin.metrics = scoped(metrics);
     fin.error = null;
   } catch (e) { fin.error = e.message; console.error('Error cargando plan/facturación', e); }
 }
 
-const snapshot = () => JSON.stringify([state.content, state.approvals, state.feedback, state.tasks, state.refs, state.brands, fin.plans, fin.items, fin.extras, fin.periods, fin.deliveries, fin.invoices, fin.payments, fin.files, fin.metrics]);
+const snapshot = () => JSON.stringify([state.content, state.approvals, state.feedback, state.tasks, state.refs, state.brands, fin.plans, fin.items, fin.extras, fin.periods, fin.deliveries, fin.invoices, fin.payments, fin.files, fin.charges, fin.cfiles, state.notes, fin.metrics]);
 
 // ---------- planes, periodos y facturas ----------
 const brandPlan = id => fin.plans.find(p => p.brand_id === id);
@@ -307,6 +316,52 @@ function billingTotals(infos) {
   return { billed, paid, left, over, overdue };
 }
 
+// ---------- proyectos (clientes de trabajo puntual) ----------
+const isProject = b => b?.kind === 'project';
+const PROJECT_STATUS = { proposal: 'Propuesta', active: 'En curso', paused: 'En pausa', delivered: 'Entregado' };
+const PROJECT_TONE = { proposal: 'info', active: 'ok', paused: 'warn', delivered: 'muted' };
+const brandCharges = id => fin.charges.filter(c => c.brand_id === id).sort((a, b) => (b.issued_on || '').localeCompare(a.issued_on || ''));
+function chargeInfo(c) {
+  const total = num(c.amount) * (1 + num(c.tax_percent) / 100), paid = num(c.paid_amount), left = Math.max(0, total - paid), due = c.due_on || addDays(c.issued_on, 5);
+  let label, tone, code;
+  if (c.status === 'cancelled') { label = 'Anulado'; tone = 'muted'; code = 'cancelled'; }
+  else if (total <= 0.004) { label = 'Sin importe'; tone = 'muted'; code = 'none'; }
+  else if (left <= 0.004) { label = 'Pagado'; tone = 'ok'; code = 'paid'; }
+  else if (due < localISO()) { label = 'Atrasado'; tone = 'bad'; code = 'overdue'; }
+  else if (paid > 0) { label = 'Abonado'; tone = 'warn'; code = 'partial'; }
+  else { label = 'Pendiente'; tone = 'warn'; code = 'pending'; }
+  return { c, total, paid, left, due, label, tone, code, cur: c.currency || 'EUR', brand: c.brand_id };
+}
+const taskProgress = id => { const t = state.tasks.filter(x => x.brand_id === id), d = t.filter(x => x.status === 'completed').length; return { total: t.length, done: d, pct: t.length ? Math.round(d / t.length * 100) : 0 }; };
+const dueLabel = d => {
+  if (!d) return { t: 'Sin fecha', tone: '' };
+  const diff = Math.round((asDate(d) - asDate(localISO())) / 864e5);
+  if (diff < 0) return { t: diff === -1 ? 'Ayer' : `Hace ${-diff} d`, tone: 'bad' };
+  if (diff === 0) return { t: 'Hoy', tone: 'warn' };
+  if (diff === 1) return { t: 'Mañana', tone: 'warn' };
+  return { t: fmtDay(d), tone: diff <= 7 ? 'info' : '' };
+};
+const pickInfo = x => ({ total: x.total, paid: x.paid, left: x.left, due: x.due, label: x.label, tone: x.tone, code: x.code, cur: x.cur });
+// Libro de cobros unificado: cierres de planes mensuales + cobros de proyectos.
+function ledgerRows(admin = isAdmin()) {
+  const rows = [];
+  for (const i of fin.invoices) {
+    const x = invoiceInfo(i); if (!x.plan || i.status === 'cancelled' || (i.status === 'draft' && !admin)) continue;
+    const [yy, mm] = (x.per?.starts_on || '').split('-').map(Number);
+    rows.push({ id: i.id, kind: 'plan', date: i.issued_on || x.per?.ends_on || String(i.created_at).slice(0, 10), brand: x.brand, title: mm ? `Servicios de ${MONTHS[mm - 1]} ${yy}` : 'Servicios', sub: `${fmtDay(x.per?.starts_on)} – ${fmtDay(x.per?.ends_on)}`, ...pickInfo(x), issued: i.status === 'issued', files: fin.files.some(f => f.invoice_id === i.id), manage: `data-act="f" data-f="manage-invoice" data-invoice="${esc(i.id)}"` });
+  }
+  for (const c of fin.charges) {
+    const x = chargeInfo(c); if (x.code === 'cancelled') continue;
+    rows.push({ id: c.id, kind: 'project', date: c.issued_on, brand: c.brand_id, title: c.title, sub: c.notes || 'Proyecto', ...pickInfo(x), issued: true, files: fin.cfiles.some(f => f.charge_id === c.id), manage: `data-act="f" data-f="edit-charge" data-charge="${esc(c.id)}"` });
+  }
+  return rows.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+}
+function ledgerTotals(rows) {
+  const t = { billed: {}, paid: {}, left: {}, overdue: {} };
+  for (const r of rows) { if (!r.issued) continue; addTo(t.billed, r.cur, r.total); addTo(t.paid, r.cur, Math.min(r.paid, r.total)); addTo(t.left, r.cur, r.left); if (r.code === 'overdue') addTo(t.overdue, r.cur, r.left); }
+  return t;
+}
+
 // ---------- aviso de prioridades para el panel del admin ----------
 function attentionItems() {
   const out = [], today = localISO();
@@ -316,6 +371,7 @@ function attentionItems() {
     if (x.code === 'overdue') out.push({ w: 0, tone: 'bad', title: `Cobro atrasado · ${bn}`, sub: `${money(x.left, x.cur)} pendientes desde el ${fmtDay(x.due)}`, brand: x.brand, section: 'billing' });
     if (i.status === 'draft') out.push({ w: 2, tone: 'warn', title: `Borrador por emitir · ${bn}`, sub: `${fmtDay(x.per?.starts_on)} – ${fmtDay(x.per?.ends_on)} · ${money(i.total_amount, x.cur)}`, brand: x.brand, section: 'billing' });
   }
+  for (const c of fin.charges) { const x = chargeInfo(c); if (x.code === 'overdue') out.push({ w: 0, tone: 'bad', title: `Cobro atrasado · ${nameBrand(c.brand_id)}`, sub: `${c.title} · ${money(x.left, x.cur)} desde el ${fmtDay(x.due)}`, brand: c.brand_id, section: 'charges' }); }
   for (const per of fin.periods) {
     if (per.status === 'closed') continue;
     const plan = fin.plans.find(p => p.id === per.plan_id); if (!plan) continue;
@@ -411,28 +467,27 @@ function navModel() {
   const pend = pendingApprovals().length;
   if (isAdmin()) return [
     { id: 'home', icon: 'home', label: 'Inicio', page: 'home', tab: 1 },
-    { id: 'brands', icon: 'layers', label: 'Marcas', page: 'brands', tab: 1 },
-    { id: 'approvals', icon: 'check', label: 'Aprobar', long: 'Aprobaciones', page: 'approvals', badge: pend, tab: 1 },
     { id: 'calendar', icon: 'calendar', label: 'Calendario', page: 'calendar', tab: 1 },
-    { id: 'clients', icon: 'users', label: 'Clientes', page: 'clients' },
-    { id: 'finance', icon: 'wallet', label: 'Finanzas', page: 'finance' },
-    { id: 'tasks', icon: 'list', label: 'Mi trabajo', page: 'tasks' },
-    { id: 'references', icon: 'image', label: 'Biblioteca', page: 'references' },
-    { id: 'activity', icon: 'clock', label: 'Actividad', page: 'activity' }];
+    { id: 'tasks', icon: 'list', label: 'Tareas', page: 'tasks', tab: 1 },
+    { id: 'finance', icon: 'wallet', label: 'Finanzas', page: 'finance', tab: 1 },
+    { id: 'approvals', icon: 'check', label: 'Aprobaciones', page: 'approvals', badge: pend },
+    { id: 'clients', icon: 'users', label: 'Clientes', page: 'clients' }];
   const sec = (id, icon, label, tab, badge) => ({ id, icon, label, page: 'workspace', section: id, tab, badge });
   const multi = state.brands.length > 1, out = [];
   if (multi) out.push({ id: 'home', icon: 'layers', label: 'Mis marcas', page: 'home', tab: state.brand === 'all' ? 1 : 0 });
   if (state.brand !== 'all' || !multi) out.push(sec('overview', 'home', 'Resumen', 1), sec('reviews', 'check', 'Aprobar', 1, pend), sec('calendar', 'calendar', 'Calendario', 1), sec('plan', 'plan', 'Plan', 1), sec('content', 'content', 'Contenido'), sec('metrics', 'chart', 'Métricas'), sec('billing', 'wallet', 'Facturación'));
   return out;
 }
-const isActiveNav = n => (n.section ? state.page === 'workspace' && state.section === n.section : (n.page === state.page || (n.id === 'brands' && state.page === 'workspace')));
-const TITLES = { home: 'Inicio', clients: 'Clientes', brands: 'Marcas', workspace: 'Marca', references: 'Biblioteca', calendar: 'Calendario', tasks: 'Mi trabajo', approvals: 'Aprobaciones', finance: 'Finanzas', activity: 'Actividad' };
+const isActiveNav = n => (n.section ? state.page === 'workspace' && state.section === n.section : (n.page === state.page || (n.id === 'clients' && ['workspace', 'brands'].includes(state.page))));
+const TITLES = { home: 'Inicio', clients: 'Clientes', brands: 'Marcas', workspace: 'Marca', references: 'Biblioteca', calendar: 'Calendario', tasks: 'Tareas', approvals: 'Aprobaciones', finance: 'Finanzas', activity: 'Actividad' };
 
 function renderChrome() {
-  const nav = navModel(), admin = isAdmin(), b = currentBrand();
+  const nav = navModel(), admin = isAdmin(), b = currentBrand(), pend = pendingApprovals().length;
   const btn = (n, tab) => `<button data-act="nav" data-page="${n.page}" ${n.section ? `data-section="${n.section}"` : ''} class="${isActiveNav(n) ? 'active' : ''}" ${isActiveNav(n) ? 'aria-current="page"' : ''}><span class="ico">${ic(n.icon, tab ? 24 : 20)}${n.badge ? `<b class="badge">${n.badge}</b>` : ''}</span><span class="lb">${esc(tab ? n.label : (n.long || n.label))}</span></button>`;
   $('#nav').innerHTML = nav.map((n, i) => (admin && !n.tab && i && nav[i - 1].tab ? '<div class="nav-label">Gestión</div>' : '') + btn(n, false)).join('');
-  $('#tabbar').innerHTML = nav.filter(n => n.tab).map(n => btn(n, true)).join('') + `<button data-act="more" class="${nav.some(n => !n.tab && isActiveNav(n)) ? 'active' : ''}"><span class="ico">${ic('more', 24)}</span><span class="lb">Más</span></button>`;
+  $('#tabbar').innerHTML = nav.filter(n => n.tab).map(n => btn(n, true)).join('') + `<button data-act="more" class="${nav.some(n => !n.tab && isActiveNav(n)) ? 'active' : ''}"><span class="ico">${ic('more', 24)}${admin && pend ? `<b class="badge">${pend}</b>` : ''}</span><span class="lb">Más</span></button>`;
+  if (admin && !$('#fab')) { const f = document.createElement('button'); f.id = 'fab'; f.className = 'fab'; f.dataset.act = 'quick-menu'; f.setAttribute('aria-label', 'Crear'); f.innerHTML = ic('plus', 26); document.body.appendChild(f); }
+  $('#fab')?.classList.toggle('hidden', !admin);
   $('#theme-btn').innerHTML = ic(themePref() === 'dark' ? 'moon' : 'sun', 20); $('#theme-btn').title = 'Tema: ' + ({ auto: 'automático', light: 'claro', dark: 'oscuro' })[themePref()];
   $('#current-user').textContent = (state.session?.user?.email || '') + ' · v' + VERSION;
   const sel = $('#global-brand');
@@ -482,10 +537,10 @@ function render(opts = {}) {
 function viewFor() {
   switch (state.page) {
     case 'clients': return viewClients();
-    case 'brands': return viewBrands();
+    case 'brands': return viewClients();
     case 'workspace': return viewWorkspace();
     case 'approvals': return viewApprovals();
-    case 'calendar': return head('Calendario editorial', 'Plan de publicaciones de tus marcas.') + calendarView(byBrand(state.content));
+    case 'calendar': return head('Calendario', 'Publicaciones, tareas y cobros de todas tus marcas.') + calendarView(state.content);
     case 'tasks': return viewTasks();
     case 'references': return viewReferences();
     case 'finance': return viewFinance();
@@ -498,22 +553,25 @@ function viewFor() {
 function viewHome() {
   if (!isAdmin()) return viewClientHome();
   const today = localISO(), week = localISO(new Date(Date.now() + 7 * 864e5));
-  const att = attentionItems(), tot = billingTotals(fin.invoices.map(invoiceInfo));
+  const att = attentionItems(), t = ledgerTotals(ledgerRows());
   const h = new Date().getHours(), hi = h < 6 ? 'Buenas noches.' : h < 13 ? 'Buenos días.' : h < 21 ? 'Buenas tardes.' : 'Buenas noches.';
-  const upcoming = state.content.filter(x => x.scheduled_at && localDay(x.scheduled_at) >= today && localDay(x.scheduled_at) <= week).sort((a, b) => a.scheduled_at.localeCompare(b.scheduled_at));
-  const overdueTxt = fmtMap(tot.overdue) !== money(0) ? fmtMap(tot.overdue) + ' vencido' : 'Sin vencidos';
+  const due = sortTasks(state.tasks.filter(x => x.status !== 'completed' && x.due_date && x.due_date <= today), 'priority');
+  const upcoming = calEvents(state.content, 'all').filter(e => e.date >= today && e.date <= week).slice(0, 8);
   const attRow = a => rowBtn(a.approval ? `data-act="open-approval" data-id="${esc(a.approval)}"` : `data-act="focus" data-brand="${esc(a.brand)}" data-section="${a.section}"`, `<span class="dot ${a.tone}"></span><span class="grow"><b>${esc(a.title)}</b><small>${esc(a.sub)}</small></span>`);
-  return head(hi, 'Lo que necesita tu atención hoy.', '<button class="primary" data-act="modal" data-type="content">+ Contenido</button>')
-    + `<div class="cards auto">${stat(fmtMap(tot.left), 'Por cobrar', tot.overdue && Object.keys(tot.overdue).length ? 'bad' : '')}${stat(pendingApprovals().length, 'Aprobaciones pendientes')}${stat(upcoming.length, 'Publicaciones en 7 días')}${stat(state.tasks.filter(t => t.status !== 'completed').length, 'Tareas abiertas')}</div>`
-    + (fmtMap(tot.overdue) !== money(0) ? `<p class="footnote" style="margin-top:8px">${esc(overdueTxt)}</p>` : '')
-    + `<div class="grid-two"><section class="panel"><h3 class="section-title">Requiere tu atención</h3><div class="list">${att.slice(0, 8).map(attRow).join('') || empty('Todo al día. No hay nada urgente.')}</div></section>`
-    + `<section class="panel"><h3 class="section-title">Próximos 7 días</h3><div class="list">${upcoming.slice(0, 8).map(x => rowBtn(`data-act="modal" data-type="content" data-id="${esc(x.id)}"`, `<span class="grow"><b>${esc(x.title)}</b><small>${esc(nameBrand(x.brand_id))} · ${esc(fmtDateTime(x.scheduled_at))}</small></span>${sPill(x.status)}`)).join('') || empty('Nada programado esta semana.')}</div></section></div>`
-    + `<h3 class="section-title" style="margin:26px 0 12px">Marcas</h3><div class="brand-grid">${state.brands.map(brandCard).join('') || empty('Todavía no hay marcas.', '<br><button class="primary" style="margin-top:14px" data-act="modal" data-type="client">+ Crear primer cliente</button>')}</div>`;
+  const evRow = e => rowBtn(e.type === 'content' ? `data-act="open-content" data-id="${esc(e.id)}"` : e.type === 'task' ? `data-act="modal" data-type="task" data-id="${esc(e.id)}"` : `data-act="notice" data-charge="${esc(e.id)}"`, `<span class="date-chip"><b>${+e.date.slice(8)}</b><small>${esc(new Intl.DateTimeFormat('es-ES', { weekday: 'short' }).format(asDate(e.date)))}</small></span><span class="grow"><b>${e.type === 'task' ? '✓ ' : e.type === 'money' ? '€ ' : ''}${esc(e.title)}</b><small>${esc(nameBrand(e.brand))}${e.time ? ' · ' + esc(e.time) : ''}</small></span>`);
+  const notes = sortNotes(state.notes).slice(0, 4);
+  return head(hi, 'Tu día, de un vistazo.', '<button class="primary" data-act="quick-menu">+ Crear</button>')
+    + `<div class="cards auto">${stat(due.length, 'Tareas para hoy y atrasadas', due.some(x => x.due_date < today) ? 'bad' : '')}${stat(fmtMap(t.left), 'Por cobrar', Object.keys(t.overdue).length && fmtMap(t.overdue) !== money(0) ? 'bad' : '')}${stat(pendingApprovals().length, 'Aprobaciones pendientes')}${stat(upcoming.length, 'Próximos 7 días')}</div>`
+    + `<div class="grid-two"><section class="panel"><div class="toolbar" style="margin-bottom:8px"><h3 class="section-title" style="margin:0">Para hoy</h3><button class="muted-btn" data-act="nav" data-page="tasks">Ver todas</button></div>${quickTaskBar('')}<div class="task-list flat">${due.slice(0, 6).map(x => taskRow(x)).join('') || empty('Nada urgente. Buen ritmo.')}</div></section>`
+    + `<section class="panel"><h3 class="section-title">Requiere tu atención</h3><div class="list">${att.slice(0, 6).map(attRow).join('') || empty('Todo al día.')}</div></section></div>`
+    + `<div class="grid-two"><section class="panel"><h3 class="section-title">Próximos 7 días</h3><div class="list">${upcoming.map(evRow).join('') || empty('Nada programado esta semana.')}</div></section>`
+    + `<section class="panel"><h3 class="section-title">Notas rápidas</h3>${state.v3 ? noteBar('', true) + notes.map(n => noteRow(n)).join('') : v3Banner()}</section></div>`
+    + `<h3 class="section-title" style="margin:26px 0 12px">Clientes y proyectos</h3><div class="brand-grid">${state.brands.map(brandCard).join('') || empty('Todavía no hay marcas.', '<br><button class="primary" style="margin-top:14px" data-act="modal" data-type="client">+ Crear primer cliente</button>')}</div>`;
 }
 function brandCard(b) {
   const posts = state.content.filter(c => c.brand_id === b.id), ids = new Set(posts.map(c => c.id));
   const pend = pendingApprovals().filter(a => ids.has(a.content_id)).length, tasks = state.tasks.filter(t => t.brand_id === b.id && t.status !== 'completed').length;
-  return `<button class="brand-card tap" data-act="focus" data-brand="${esc(b.id)}"><div class="brand-head">${avatar(b)}<div><strong>${esc(b.name)}</strong><small>${esc(state.clients.find(c => c.id === b.client_id)?.name || '')}</small></div></div><div class="chips">${pend ? pill(`${pend} por aprobar`, 'warn') : ''}${isAdmin() && tasks ? pill(`${tasks} tareas`, 'info') : ''}${!pend && !(isAdmin() && tasks) ? pill('Al día', 'ok') : ''}</div></button>`;
+  return `<button class="brand-card tap" data-act="focus" data-brand="${esc(b.id)}"><div class="brand-head">${avatar(b)}<div><strong>${esc(b.name)}</strong><small>${esc(state.clients.find(c => c.id === b.client_id)?.name || '')}</small></div></div><div class="chips">${isProject(b) ? pill('Proyecto', 'info') : ''}${pend ? pill(`${pend} por aprobar`, 'warn') : ''}${isAdmin() && tasks ? pill(`${tasks} tareas`, 'info') : ''}${!pend && !(isAdmin() && tasks) ? pill('Al día', 'ok') : ''}</div></button>`;
 }
 function viewClientHome() {
   return head('Bienvenido a tu espacio.', 'Elige una marca para ver propuestas, calendario y plan.') + `<div class="brand-grid">${state.brands.map(brandCard).join('') || empty('Todavía no tienes marcas asignadas. Escribe a LE STUDIO.')}</div>`;
@@ -521,10 +579,10 @@ function viewClientHome() {
 
 // ---------- clientes y marcas ----------
 function viewClients() {
-  return head('Clientes', 'Empresas, contactos y sus marcas.', '<button class="primary" data-act="modal" data-type="client">+ Nuevo cliente</button>')
+  return head('Clientes', 'Empresas y sus espacios: redes mensuales o proyectos.', '<button class="primary" data-act="modal" data-type="client">+ Nuevo cliente</button>')
     + `<div class="brand-grid">${state.clients.map(c => {
       const owned = state.brands.filter(b => b.client_id === c.id);
-      return `<article class="brand-card client-card"><div class="client-top"><div class="brand-avatar">${esc(c.name.slice(0, 2).toUpperCase())}</div>${pill(`${owned.length} ${owned.length === 1 ? 'marca' : 'marcas'}`)}</div><strong>${esc(c.name)}</strong><small>${esc(c.contact_email || 'Sin correo de contacto')}</small>${c.phone ? `<small>${esc(c.phone)}</small>` : ''}${c.notes ? `<p class="subtle client-note">${esc(c.notes)}</p>` : ''}<div class="chips">${owned.map(b => `<button class="chip" data-act="focus" data-brand="${esc(b.id)}">${esc(b.name)} →</button>`).join('') || '<span class="subtle">Sin marcas todavía</span>'}</div><div class="actions card-actions"><button class="muted-btn" data-act="modal" data-type="client" data-id="${esc(c.id)}">Editar</button><button class="muted-btn" data-act="modal" data-type="brand" data-client="${esc(c.id)}">+ Añadir marca</button></div></article>`;
+      return `<article class="brand-card client-card"><div class="client-top"><div class="brand-avatar">${esc(c.name.slice(0, 2).toUpperCase())}</div>${pill(`${owned.length} ${owned.length === 1 ? 'espacio' : 'espacios'}`)}</div><strong>${esc(c.name)}</strong><small>${esc(c.contact_email || 'Sin correo de contacto')}</small>${c.phone ? `<small>${esc(c.phone)}</small>` : ''}${c.notes ? `<p class="subtle client-note">${esc(c.notes)}</p>` : ''}<div class="chips">${owned.map(b => `<button class="chip" data-act="focus" data-brand="${esc(b.id)}">${esc(b.name)}${isProject(b) ? ' · proyecto' : ''} →</button>`).join('') || '<span class="subtle">Sin marcas todavía</span>'}</div><div class="actions card-actions"><button class="muted-btn" data-act="modal" data-type="client" data-id="${esc(c.id)}">Editar</button><button class="muted-btn" data-act="modal" data-type="brand" data-client="${esc(c.id)}">+ Marca o proyecto</button></div></article>`;
     }).join('') || empty('Aún no hay clientes. Crea el primero y después añade sus marcas.')}</div>`;
 }
 function viewBrands() {
@@ -538,8 +596,10 @@ function viewWorkspace() {
   if (!b) return head('Selecciona una marca', 'Elige una marca arriba o desde Marcas.');
   const posts = state.content.filter(x => x.brand_id === b.id), ids = new Set(posts.map(p => p.id));
   const pend = pendingApprovals().filter(a => ids.has(a.content_id)).length;
-  const mainTabs = [['overview', 'Resumen'], ['calendar', 'Calendario'], ['content', 'Contenido'], ['reviews', 'Aprobaciones', pend], ['plan', 'Plan'], ['metrics', 'Métricas'], ['billing', 'Facturación']];
-  const moreTabs = admin ? [['references', 'Referencias'], ['tasks', 'Tareas'], ['identity', 'Identidad']] : [];
+  const proj = isProject(b);
+  const mainTabs = proj ? (admin ? [['overview', 'Resumen'], ['tasks', 'Tareas'], ['charges', 'Cobros'], ['notes', 'Notas'], ['references', 'Referencias']] : [['overview', 'Resumen'], ['charges', 'Cobros']])
+    : [['overview', 'Resumen'], ['calendar', 'Calendario'], ['content', 'Contenido'], ['reviews', 'Aprobaciones', pend], ['plan', 'Plan'], ['metrics', 'Métricas'], ['billing', 'Facturación']];
+  const moreTabs = admin ? (proj ? [['identity', 'Identidad']] : [['references', 'Referencias'], ['tasks', 'Tareas'], ['notes', 'Notas'], ['identity', 'Identidad']]) : [];
   if (![...mainTabs, ...moreTabs].some(t => t[0] === state.section)) state.section = 'overview';
   const inMore = moreTabs.find(t => t[0] === state.section);
   const tabs = [...mainTabs, ...(admin ? [inMore || ['__more', 'Más']] : [])];
@@ -548,16 +608,18 @@ function viewWorkspace() {
   switch (state.section) {
     case 'content': body = viewContent(b, posts); break;
     case 'reviews': body = approvalsBlock(state.approvals.filter(a => ids.has(a.content_id))); break;
-    case 'calendar': body = calendarView(posts); break;
+    case 'calendar': body = calendarView(posts, b.id); break;
     case 'plan': body = fin.error ? finError() : viewPlan(b); break;
     case 'metrics': body = fin.error ? finError() : viewMetrics(b); break;
     case 'billing': body = fin.error ? finError() : viewBilling(b); break;
     case 'references': body = secHead('Referencias', 'Inspiración visual de la marca.', '<button class="secondary" data-act="modal" data-type="reference">+ Referencia</button>') + refCards(state.refs.filter(r => r.brand_id === b.id)); break;
-    case 'tasks': body = secHead('Tareas', '', '<button class="secondary" data-act="modal" data-type="task">+ Tarea</button>') + taskTable(state.tasks.filter(t => t.brand_id === b.id)); break;
+    case 'tasks': body = brandTasksView(b); break;
+    case 'notes': body = viewNotes(b); break;
+    case 'charges': body = fin.error ? finError() : viewCharges(b); break;
     case 'identity': body = `<div class="brand-metadata"><div class="panel"><h3 class="section-title">Sistema de marca</h3><p>Color principal: <span class="swatch" style="background:${colorSafe(b.primary_color)}"></span> ${esc(b.primary_color || 'Sin definir')}</p><p>Color secundario: ${esc(b.secondary_color || 'Sin definir')}</p><p>Personalidad: ${esc(b.brand_voice || 'Sin definir')}</p></div><div class="panel"><h3 class="section-title">Información</h3><p>Cliente: ${esc(c?.name || '—')}</p><p>Web: ${b.website_url ? `<a href="${esc(safeUrl(b.website_url))}" target="_blank" rel="noopener noreferrer">Abrir sitio ↗</a>` : '—'}</p><p>Instagram: ${esc(b.instagram_url || '—')}</p><p><button class="secondary" data-act="invite" data-id="${esc(b.id)}">Invitar cliente</button></p></div></div>`; break;
-    default: body = viewOverview(b, posts, pend);
+    default: body = proj ? viewProjectOverview(b) : viewOverview(b, posts, pend);
   }
-  return `<section class="workspace-hero"><div class="workspace-identity"><div class="workspace-logo">${b.logo_url ? `<img src="${esc(safeUrl(b.logo_url))}" alt="Logo ${esc(b.name)}" referrerpolicy="no-referrer">` : esc(b.name.slice(0, 2).toUpperCase())}</div><div><h1>${esc(b.name)}</h1><p>${esc(c?.name || b.description || 'Espacio de marca')}</p></div></div>${admin ? `<div class="actions"><button class="secondary" data-act="modal" data-type="brand" data-id="${esc(b.id)}">Editar</button><button class="primary" data-act="new-menu">+ Nuevo</button></div>` : ''}</section>`
+  return `<section class="workspace-hero"><div class="workspace-identity"><div class="workspace-logo">${b.logo_url ? `<img src="${esc(safeUrl(b.logo_url))}" alt="Logo ${esc(b.name)}" referrerpolicy="no-referrer">` : esc(b.name.slice(0, 2).toUpperCase())}</div><div><h1>${esc(b.name)}</h1><p>${proj ? pill('Proyecto', 'info') + ' ' : ''}${esc(c?.name || b.description || 'Espacio de marca')}</p></div></div>${admin ? `<div class="actions"><button class="secondary" data-act="modal" data-type="brand" data-id="${esc(b.id)}">Editar</button><button class="primary" data-act="new-menu">+ Nuevo</button></div>` : ''}</section>`
     + `<div class="tabs brand-tabs" role="tablist">${tabs.map(([id, label, n]) => `<button role="tab" data-act="${id === '__more' ? 'tabs-more' : 'section'}" data-id="${id}" class="${state.section === id ? 'active' : ''}" aria-selected="${state.section === id}">${label}${id === '__more' ? ' ▾' : ''}${n ? `<b class="badge">${n}</b>` : ''}</button>`).join('')}</div><div class="workspace-body">${body}</div>`;
 }
 
@@ -634,30 +696,76 @@ const viewApprovals = () => head('Aprobaciones', 'Propuestas pendientes de respu
 // ---------- calendario ----------
 // El cliente ve un calendario de solo lectura. El admin ve el planificador: bandeja «Sin fecha»
 // + referencias, arrastrar y soltar (ratón o mantener pulsado en el móvil) y alta rápida por día.
-function calendarView(items) {
-  const admin = isAdmin();
-  const d = state.month, y = d.getFullYear(), m = d.getMonth(), start = (new Date(y, m, 1).getDay() + 6) % 7, count = new Date(y, m + 1, 0).getDate(), today = localISO();
-  const byDay = {};
-  items.forEach(x => { if (x.scheduled_at) (byDay[localDay(x.scheduled_at)] ||= []).push(x); });
-  let cells = ['L', 'M', 'X', 'J', 'V', 'S', 'D'].map(x => `<div class="day-head">${x}</div>`).join('');
-  for (let i = 0; i < start; i++) cells += '<div class="day blank"></div>';
-  const monthEvents = [], max = admin ? 4 : 3;
-  for (let day = 1; day <= count; day++) {
-    const date = `${y}-${pad(m + 1)}-${pad(day)}`, ev = (byDay[date] || []).sort((a, b) => a.scheduled_at.localeCompare(b.scheduled_at));
-    ev.forEach(e => monthEvents.push(e));
-    const evBtn = e => admin
-      ? `<button class="event ${e.status === 'idea' ? 'tentative' : ''}" style="--b:${colorSafe(brandById(e.brand_id)?.primary_color)}" data-act="open-content" data-id="${esc(e.id)}" data-drag="content" data-title="${esc(e.title)}">${esc(e.title)}</button>`
-      : `<button class="event" data-act="open-content" data-id="${esc(e.id)}">${esc(e.title)}</button>`;
-    const more = ev.length > max ? (admin ? `<button class="more" data-act="cal-more" data-date="${date}">+${ev.length - max} más</button>` : `<small class="more">+${ev.length - max}</small>`) : '';
-    cells += `<div class="day ${date === today ? 'today' : ''} ${ev.length ? 'has' : ''}" ${admin ? `data-act="cal-day" data-date="${date}" data-drop="${date}"` : ''}><span>${day}</span>${ev.slice(0, max).map(evBtn).join('')}${more}${ev.length ? `<i class="dots">${ev.slice(0, 3).map(() => '<b></b>').join('')}</i>` : ''}</div>`;
+// Eventos del calendario: publicaciones + (solo admin) tareas con fecha límite y cobros por vencer.
+function calEvents(items, scope) {
+  const admin = isAdmin(), all = scope === 'all', ok = id => (all ? !state.calHidden.has(id) : id === scope), ev = [];
+  items.forEach(x => { if (x.scheduled_at && ok(x.brand_id)) ev.push({ type: 'content', id: x.id, date: localDay(x.scheduled_at), time: timeOf(x.scheduled_at), sort: x.scheduled_at, title: x.title, brand: x.brand_id, status: x.status, x }); });
+  if (admin) {
+    state.tasks.forEach(t => { if (t.due_date && t.status !== 'completed' && ok(t.brand_id) && (all || t.brand_id === scope)) ev.push({ type: 'task', id: t.id, date: t.due_date, time: '', sort: t.due_date + 'T99', title: t.title, brand: t.brand_id, status: t.priority }); });
+    fin.charges.forEach(c => { const x = chargeInfo(c); if (x.left > 0.004 && x.code !== 'cancelled' && ok(c.brand_id)) ev.push({ type: 'money', id: c.id, date: x.due, time: '', sort: x.due + 'T98', title: `${c.title} · ${money(x.left, x.cur)}`, brand: c.brand_id, status: x.code }); });
   }
-  const label = new Intl.DateTimeFormat('es-ES', { month: 'long', year: 'numeric' }).format(d);
-  const bar = `<div class="toolbar cal-bar"><b class="cal-title">${esc(label)}</b><div class="actions"><div class="seg cal-nav"><button data-act="month" data-id="-1" aria-label="Mes anterior">‹</button><button data-act="month" data-id="0">Hoy</button><button data-act="month" data-id="1" aria-label="Mes siguiente">›</button></div>${admin ? '<button class="primary" data-act="cal-add" data-date="">+ Idea</button>' : ''}</div></div>`;
-  const grid = `<div class="calendar">${cells}</div>`;
-  const agenda = `<h3 class="section-title" style="margin:22px 0 10px">Este mes</h3><div class="list agenda">${monthEvents.map(e => rowBtn(`data-act="open-content" data-id="${esc(e.id)}"`, `<span class="date-chip"><b>${new Date(e.scheduled_at).getDate()}</b><small>${new Date(e.scheduled_at).toLocaleDateString('es-ES', { weekday: 'short' })}</small></span><span class="grow"><b>${esc(e.title)}</b><small>${esc(nameBrand(e.brand_id))} · ${esc(new Date(e.scheduled_at).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }))} · ${esc(lbl(e.platform))}</small></span>${sPill(e.status)}`)).join('') || empty('Nada planificado este mes.')}</div><p class="footnote">Solo representa fechas planificadas. No publica en las redes sociales.</p>`;
-  if (!admin) return bar + grid + agenda;
-  const legend = '<div class="cal-legend"><span><i></i>En marcha</span><span><i class="dashed"></i>Idea tentativa</span><span>Ideas y contenido en producción no los ve el cliente.</span></div>';
-  return bar + `<div class="planner"><div class="planner-main">${grid}${legend}</div>${plannerTray(items)}</div>` + agenda;
+  return ev.sort((a, b) => a.sort.localeCompare(b.sort));
+}
+function calEventBtn(e, admin) {
+  const color = colorSafe(brandById(e.brand)?.primary_color);
+  if (e.type === 'task') return `<button class="event task" style="--b:${color}" data-act="modal" data-type="task" data-id="${esc(e.id)}" title="Tarea · ${esc(nameBrand(e.brand))}">${ic('tick', 12)} ${esc(e.title)}</button>`;
+  if (e.type === 'money') return `<button class="event money ${e.status === 'overdue' ? 'late' : ''}" style="--b:${color}" data-act="notice" data-charge="${esc(e.id)}" title="Cobro · ${esc(nameBrand(e.brand))}">€ ${esc(e.title)}</button>`;
+  return admin
+    ? `<button class="event ${e.status === 'idea' ? 'tentative' : ''}" style="--b:${color}" data-act="open-content" data-id="${esc(e.id)}" data-drag="content" data-title="${esc(e.title)}">${e.time ? `<small>${esc(e.time)}</small> ` : ''}${esc(e.title)}</button>`
+    : `<button class="event" style="--b:${color}" data-act="open-content" data-id="${esc(e.id)}">${esc(e.title)}</button>`;
+}
+const calAddCell = (admin, date) => (admin ? `data-act="cal-day" data-date="${date}" data-drop="${date}"` : '');
+function calendarView(items, scope) {
+  scope = scope || state.brand;
+  const admin = isAdmin(), view = state.calView, d = state.month, y = d.getFullYear(), m = d.getMonth(), today = localISO(), ev = calEvents(items, scope), byDay = {};
+  ev.forEach(e => { (byDay[e.date] ||= []).push(e); });
+  const dateIso = (yy, mm, dd) => `${yy}-${pad(mm + 1)}-${pad(dd)}`;
+  const monday = x => { const t = new Date(x.getFullYear(), x.getMonth(), x.getDate()); t.setDate(t.getDate() - ((t.getDay() + 6) % 7)); return t; };
+  const fmt = (o, dt) => new Intl.DateTimeFormat('es-ES', o).format(dt);
+  let title, body = '';
+  if (view === 'day') {
+    const date = localISO(d), list = byDay[date] || [];
+    title = fmt({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }, d);
+    body = `<div class="day-view" ${calAddCell(false, date)}>${list.map(e => `<div class="dv-row"><span class="dv-time">${esc(e.time || (e.type === 'task' ? 'Tarea' : e.type === 'money' ? 'Cobro' : ''))}</span><div class="dv-main">${calEventBtn(e, admin)}<small>${esc(nameBrand(e.brand))}</small></div></div>`).join('') || empty('Nada para este día.')}${admin ? `<div class="actions" style="margin-top:12px"><button class="primary" data-act="cal-add" data-date="${date}">+ Idea para este día</button><button class="secondary" data-act="modal" data-type="task">+ Tarea</button></div>` : ''}</div>`;
+  } else if (view === 'week') {
+    const start = monday(d), days = [...Array(7)].map((_, i) => { const t = new Date(start); t.setDate(t.getDate() + i); return t; });
+    title = `${fmt({ day: 'numeric', month: 'short' }, days[0])} – ${fmt({ day: 'numeric', month: 'short', year: 'numeric' }, days[6])}`;
+    body = `<div class="week">${days.map(t => { const date = localISO(t), list = byDay[date] || []; return `<div class="wday ${date === today ? 'today' : ''}" ${admin ? `data-drop="${date}"` : ''}><button class="wday-head" data-act="cal-goto" data-view="day" data-date="${date}"><span>${esc(fmt({ weekday: 'short' }, t))}</span><b>${t.getDate()}</b></button><div class="wday-list">${list.map(e => calEventBtn(e, admin)).join('') || '<small class="wday-empty">—</small>'}</div>${admin ? `<button class="wday-add" data-act="cal-add" data-date="${date}" aria-label="Añadir idea el ${esc(date)}">+</button>` : ''}</div>`; }).join('')}</div>`;
+  } else if (view === 'year') {
+    title = String(y);
+    body = `<div class="year">${[...Array(12)].map((_, mi) => {
+      const first = (new Date(y, mi, 1).getDay() + 6) % 7, count = new Date(y, mi + 1, 0).getDate();
+      let cells = ''; for (let i = 0; i < first; i++) cells += '<i class="yd blank"></i>';
+      for (let day = 1; day <= count; day++) { const date = dateIso(y, mi, day), n = (byDay[date] || []).length; cells += `<button class="yd ${n ? 'has l' + Math.min(n, 3) : ''} ${date === today ? 'today' : ''}" data-act="cal-goto" data-view="day" data-date="${date}" aria-label="${day} de ${esc(MONTHS[mi])}${n ? ', ' + n + ' elementos' : ''}">${day}</button>`; }
+      return `<section class="ymonth"><button class="ymonth-title" data-act="cal-goto" data-view="month" data-date="${dateIso(y, mi, 1)}">${esc(MONTHS[mi][0].toUpperCase() + MONTHS[mi].slice(1))}</button><div class="ygrid">${['L', 'M', 'X', 'J', 'V', 'S', 'D'].map(x => `<b>${x}</b>`).join('')}${cells}</div></section>`;
+    }).join('')}</div>`;
+  } else {
+    const start = (new Date(y, m, 1).getDay() + 6) % 7, count = new Date(y, m + 1, 0).getDate(), max = admin ? 4 : 3;
+    title = fmt({ month: 'long', year: 'numeric' }, d);
+    let cells = ['L', 'M', 'X', 'J', 'V', 'S', 'D'].map(x => `<div class="day-head">${x}</div>`).join('');
+    for (let i = 0; i < start; i++) cells += '<div class="day blank"></div>';
+    for (let day = 1; day <= count; day++) {
+      const date = dateIso(y, m, day), list = byDay[date] || [];
+      const more = list.length > max ? (admin ? `<button class="more" data-act="cal-goto" data-view="day" data-date="${date}">+${list.length - max} más</button>` : `<small class="more">+${list.length - max}</small>`) : '';
+      cells += `<div class="day ${date === today ? 'today' : ''} ${list.length ? 'has' : ''}" ${calAddCell(admin, date)}><span>${day}</span>${list.slice(0, max).map(e => calEventBtn(e, admin)).join('')}${more}${list.length ? `<i class="dots">${list.slice(0, 3).map(() => '<b></b>').join('')}</i>` : ''}</div>`;
+    }
+    body = `<div class="calendar">${cells}</div>`;
+  }
+  const brandsInScope = scope === 'all' ? state.brands : [];
+  const chips = brandsInScope.length > 1 ? `<div class="cal-brands" role="group" aria-label="Filtrar por marca"><button class="cal-chip ${state.calHidden.size === 0 ? 'on' : ''}" data-act="cal-brand-all">Todas</button>${brandsInScope.map(b => `<button class="cal-chip ${state.calHidden.has(b.id) ? '' : 'on'}" style="--b:${colorSafe(b.primary_color)}" data-act="cal-brand" data-id="${esc(b.id)}"><i></i>${esc(b.name)}</button>`).join('')}</div>` : '';
+  const views = [['day', 'Día'], ['week', 'Semana'], ['month', 'Mes'], ['year', 'Año']];
+  const bar = `<div class="toolbar cal-bar"><b class="cal-title">${esc(title)}</b><div class="actions"><div class="seg cal-nav"><button data-act="month" data-id="-1" aria-label="Anterior">‹</button><button data-act="month" data-id="0">Hoy</button><button data-act="month" data-id="1" aria-label="Siguiente">›</button></div><div class="seg cal-views" role="tablist">${views.map(([id, l]) => `<button role="tab" class="${view === id ? 'active' : ''}" aria-selected="${view === id}" data-act="cal-view" data-id="${id}">${l}</button>`).join('')}</div>${admin ? '<button class="primary" data-act="cal-add" data-date="">+ Idea</button>' : ''}</div></div>${chips}`;
+  const legend = admin ? '<div class="cal-legend"><span><i></i>En marcha</span><span><i class="dashed"></i>Idea tentativa</span><span>✓ Tarea · € Cobro por vencer · Ideas y producción no las ve el cliente.</span></div>' : '';
+  const tray = admin && view === 'month';
+  let out = bar + (tray ? `<div class="planner"><div class="planner-main">${body}${legend}</div>${plannerTray(items)}</div>` : body + legend);
+  if (view === 'month') {
+    const prefix = `${y}-${pad(m + 1)}-`, list = ev.filter(e => e.date.startsWith(prefix));
+    const row = e => e.type === 'content'
+      ? rowBtn(`data-act="open-content" data-id="${esc(e.id)}"`, `<span class="date-chip"><b>${+e.date.slice(8)}</b><small>${esc(fmt({ weekday: 'short' }, asDate(e.date)))}</small></span><span class="grow"><b>${esc(e.title)}</b><small>${esc(nameBrand(e.brand))} · ${esc(e.time)} · ${esc(lbl(e.x.platform))}</small></span>${sPill(e.status)}`)
+      : rowBtn(e.type === 'task' ? `data-act="modal" data-type="task" data-id="${esc(e.id)}"` : `data-act="notice" data-charge="${esc(e.id)}"`, `<span class="date-chip"><b>${+e.date.slice(8)}</b><small>${esc(fmt({ weekday: 'short' }, asDate(e.date)))}</small></span><span class="grow"><b>${e.type === 'task' ? '✓ ' : '€ '}${esc(e.title)}</b><small>${esc(nameBrand(e.brand))} · ${e.type === 'task' ? 'Fecha límite' : 'Cobro por vencer'}</small></span>`);
+    out += `<h3 class="section-title" style="margin:22px 0 10px">Este mes</h3><div class="list agenda">${list.map(row).join('') || empty('Nada planificado este mes.')}</div><p class="footnote">Solo representa fechas planificadas. No publica en las redes sociales.</p>`;
+  }
+  return out;
 }
 function plannerTray(items) {
   const loose = items.filter(x => !x.scheduled_at && x.status !== 'published');
@@ -780,7 +888,77 @@ function taskTable(items) {
   const today = localISO();
   return `<div class="table-wrap"><table class="data-table stack"><thead><tr><th>Tarea</th><th>Marca</th><th>Prioridad</th><th>Estado</th><th>Entrega</th><th></th></tr></thead><tbody>${items.map(x => `<tr><td data-label="Tarea"><b>${esc(x.title)}</b><br><small>${esc(x.description || '')}</small></td><td data-label="Marca">${esc(nameBrand(x.brand_id))}</td><td data-label="Prioridad">${sPill(x.priority)}</td><td data-label="Estado"><select class="input compact" data-change="task-status" data-id="${esc(x.id)}" aria-label="Estado">${['pending', 'in_progress', 'completed'].map(s => `<option value="${s}" ${s === x.status ? 'selected' : ''}>${lbl(s)}</option>`).join('')}</select></td><td data-label="Entrega" class="${x.due_date && x.due_date < today && x.status !== 'completed' ? 'late' : ''}">${esc(x.due_date ? fmtDay(x.due_date) : '—')}</td><td class="act"><button class="muted-btn" data-act="modal" data-type="task" data-id="${esc(x.id)}">Editar</button></td></tr>`).join('') || '<tr><td colspan="6">Sin tareas todavía.</td></tr>'}</tbody></table></div>`;
 }
-const viewTasks = () => head('Mi trabajo', 'Tareas del equipo y plazos.', '<button class="primary" data-act="modal" data-type="task">+ Nueva tarea</button>') + taskTable(byBrand(state.tasks));
+const PRI = { high: ['Alta', 'bad'], medium: ['Media', 'warn'], low: ['Baja', ''] };
+function taskRow(x, showBrand = true) {
+  const done = x.status === 'completed', d = dueLabel(x.due_date), pr = PRI[x.priority] || PRI.medium;
+  return `<div class="task-row ${done ? 'done' : ''}"><button class="check ${done ? 'on' : ''}" data-act="task-toggle" data-id="${esc(x.id)}" aria-label="${done ? 'Reabrir tarea' : 'Completar tarea'}">${done ? ic('tick', 16) : ''}</button><button class="task-main" data-act="modal" data-type="task" data-id="${esc(x.id)}"><b>${esc(x.title)}</b><small>${showBrand ? esc(nameBrand(x.brand_id)) : ''}${showBrand && x.status === 'in_progress' ? ' · ' : ''}${x.status === 'in_progress' ? 'En curso' : ''}</small></button><span class="task-meta">${x.due_date && !done ? `<em class="due ${d.tone}">${esc(d.t)}</em>` : ''}<i class="pri ${x.priority}" title="Prioridad ${esc(pr[0].toLowerCase())}"></i></span></div>`;
+}
+function sortTasks(items, mode) {
+  const rank = { high: 0, medium: 1, low: 2 }, dd = x => x.due_date || '9999-12-31', open = x => (x.status === 'completed' ? 1 : 0);
+  const cmp = {
+    priority: (p, q) => rank[p.priority] - rank[q.priority] || dd(p).localeCompare(dd(q)),
+    due_asc: (p, q) => dd(p).localeCompare(dd(q)) || rank[p.priority] - rank[q.priority],
+    due_desc: (p, q) => (p.due_date ? 0 : 1) - (q.due_date ? 0 : 1) || (q.due_date || '').localeCompare(p.due_date || '') || rank[p.priority] - rank[q.priority],
+    recent: (p, q) => String(q.created_at).localeCompare(String(p.created_at))
+  }[mode] || (() => 0);
+  return [...items].sort((p, q) => open(p) - open(q) || cmp(p, q));
+}
+function taskFilters() {
+  const tf = state.tf, clientBrands = tf.client === 'all' ? state.brands : state.brands.filter(b => b.client_id === tf.client);
+  const chip = (id, label, n) => `<button class="chip-btn ${tf.status === id ? 'on' : ''}" data-act="tf-status" data-id="${id}">${label}${n !== undefined ? ` <small>${n}</small>` : ''}</button>`;
+  const base = byBrand(state.tasks), open = base.filter(t => t.status !== 'completed').length;
+  return `<div class="task-filters"><div class="chips-row">${chip('open', 'Pendientes', open)}${chip('done', 'Hechas', base.length - open)}${chip('all', 'Todas', base.length)}</div><div class="filter-row"><label class="label">Ordenar por<select class="input compact" data-change="tf" data-k="sort"><option value="priority" ${tf.sort === 'priority' ? 'selected' : ''}>Prioridad</option><option value="due_asc" ${tf.sort === 'due_asc' ? 'selected' : ''}>Fecha: más próxima</option><option value="due_desc" ${tf.sort === 'due_desc' ? 'selected' : ''}>Fecha: más lejana</option><option value="recent" ${tf.sort === 'recent' ? 'selected' : ''}>Recientes</option></select></label></div><details class="more-filters" ${!matchMedia('(max-width:860px)').matches || state.tfOpen || tf.client !== 'all' || tf.brand !== 'all' ? 'open' : ''}><summary data-act="tf-more">Filtrar por cliente o marca</summary><div class="filter-row"><label class="label">Cliente<select class="input compact" data-change="tf" data-k="client"><option value="all">Todos</option>${state.clients.map(c => `<option value="${esc(c.id)}" ${tf.client === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label><label class="label">Marca<select class="input compact" data-change="tf" data-k="brand"><option value="all">Todas</option>${clientBrands.map(b => `<option value="${esc(b.id)}" ${tf.brand === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label></div></details></div>`;
+}
+function quickTaskBar(brandId) {
+  const multi = !brandId;
+  return `<div class="quick-add"><input class="input" id="qt-title" placeholder="Nueva tarea… (Enter para añadir)" maxlength="140" autocomplete="off">${multi ? `<select class="input compact" id="qt-brand" aria-label="Marca">${state.brands.map(b => `<option value="${esc(b.id)}" ${state.brand === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>` : `<input type="hidden" id="qt-brand" value="${esc(brandId)}">`}<input class="input compact" id="qt-date" type="date" aria-label="Fecha límite"><button class="primary" data-act="quick-task">Añadir</button></div>`;
+}
+function filteredTasks() {
+  const tf = state.tf; let items = byBrand(state.tasks);
+  if (tf.client !== 'all') { const ids = new Set(state.brands.filter(b => b.client_id === tf.client).map(b => b.id)); items = items.filter(t => ids.has(t.brand_id)); }
+  if (tf.brand !== 'all') items = items.filter(t => t.brand_id === tf.brand);
+  if (tf.status === 'open') items = items.filter(t => t.status !== 'completed'); else if (tf.status === 'done') items = items.filter(t => t.status === 'completed');
+  return sortTasks(items, tf.sort);
+}
+function viewTasks() {
+  const items = filteredTasks();
+  return head('Tareas', 'Lo que tienes que hacer, ordenado a tu manera.', '<button class="primary" data-act="modal" data-type="task">+ Nueva tarea</button>')
+    + quickTaskBar('') + taskFilters()
+    + `<div class="task-list">${items.map(x => taskRow(x)).join('') || empty(state.tf.status === 'open' ? 'Nada pendiente. Disfruta el momento.' : 'No hay tareas con estos filtros.')}</div>`;
+}
+const brandTasksView = b => secHead('Tareas', '', '<button class="secondary" data-act="modal" data-type="task">+ Tarea</button>') + quickTaskBar(b.id) + `<div class="task-list">${sortTasks(state.tasks.filter(t => t.brand_id === b.id), 'priority').map(x => taskRow(x, false)).join('') || empty('Sin tareas. Escribe la primera arriba.')}</div>`;
+
+// ---------- notas rápidas ----------
+const noteRow = (n, showBrand = true) => `<div class="note-row ${n.pinned ? 'pinned' : ''}"><div class="grow"><p>${esc(n.body).replace(/\n/g, '<br>')}</p><small>${showBrand && n.brand_id ? esc(nameBrand(n.brand_id)) + ' · ' : ''}${esc(fmtDateTime(n.created_at))}</small></div><button class="muted-btn" data-act="note-pin" data-id="${esc(n.id)}" aria-label="Fijar">${n.pinned ? 'Quitar fijado' : 'Fijar'}</button><button class="muted-btn danger" data-act="note-del" data-id="${esc(n.id)}" aria-label="Eliminar nota">${ic('trash', 16)}</button></div>`;
+const noteBar = (brandId, withBrand) => `<div class="quick-add notes"><textarea class="input" id="note-body" rows="2" placeholder="Escribe una nota…" maxlength="2000"></textarea>${withBrand ? `<select class="input compact" id="note-brand" aria-label="Marca"><option value="">Sin marca</option>${state.brands.map(b => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}</select>` : `<input type="hidden" id="note-brand" value="${esc(brandId)}">`}<button class="primary" data-act="note-add">Guardar</button></div>`;
+const sortNotes = l => [...l].sort((p, q) => Number(q.pinned) - Number(p.pinned) || String(q.created_at).localeCompare(String(p.created_at)));
+const viewNotes = b => secHead('Notas', 'Apuntes rápidos de este espacio. Solo los ves tú.') + (state.v3 ? noteBar(b.id, false) + `<div class="note-list">${sortNotes(state.notes.filter(n => n.brand_id === b.id)).map(n => noteRow(n, false)).join('') || empty('Sin notas todavía.')}</div>` : v3Banner());
+const v3Banner = () => '<div class="banner warn"><div><b>Falta un paso en Supabase.</b> Ejecuta el SQL <code>11-proyectos.sql</code> (guía: ACTUALIZAR-v3.0.md).</div></div>';
+
+// ---------- proyectos: resumen y cobros ----------
+function ledgerRow(r, showBrand = true) {
+  const b = brandById(r.brand), attr = r.kind === 'plan' ? 'data-invoice' : 'data-charge';
+  return `<button class="ledger-row" data-act="notice" ${attr}="${esc(r.id)}">${avatar(b, 'sm')}<span class="grow"><b>${esc(r.title)}</b><small>${showBrand ? esc(b?.name || '') + ' · ' : ''}${esc(r.sub)}${r.files ? ' · adjunto' : ''}</small></span><span class="ledger-amt"><b>${money(r.total, r.cur)}</b>${pill(r.label, r.tone)}</span></button>`;
+}
+function chargeSummary(rows) { const t = ledgerTotals(rows); return `<div class="cards auto">${stat(fmtMap(t.billed), 'Facturado')}${stat(fmtMap(t.paid), 'Cobrado')}${stat(fmtMap(t.left), 'Pendiente de pago', Object.keys(t.overdue).length && fmtMap(t.overdue) !== money(0) ? 'bad' : '')}</div>`; }
+function viewCharges(b) {
+  const admin = isAdmin(), rows = ledgerRows().filter(r => r.brand === b.id && r.kind === 'project');
+  if (!state.v3) return secHead('Cobros') + v3Banner();
+  return secHead('Cobros', 'Anticipos, entregas y pagos de este proyecto.', admin ? '<button class="primary" data-act="f" data-f="new-charge">+ Cobro</button>' : '')
+    + (b.project_budget ? `<p class="subtle" style="margin:0 0 12px">Presupuesto acordado: <b>${money(b.project_budget, rows[0]?.cur || 'EUR')}</b></p>` : '')
+    + chargeSummary(rows) + `<div class="ledger" style="margin-top:14px">${rows.map(r => ledgerRow(r, false)).join('') || empty(admin ? 'Aún no hay cobros. Crea el primero (por ejemplo, el anticipo).' : 'Todavía no hay cobros emitidos.')}</div>`;
+}
+function viewProjectOverview(b) {
+  const admin = isAdmin(), rows = ledgerRows().filter(r => r.brand === b.id && r.kind === 'project'), t = ledgerTotals(rows), tp = taskProgress(b.id), cur = rows[0]?.cur || 'EUR';
+  const dl = b.project_deadline ? dueLabel(b.project_deadline) : null, st = b.project_status || 'active';
+  const open = sortTasks(state.tasks.filter(x => x.brand_id === b.id && x.status !== 'completed'), 'due_asc').slice(0, 6);
+  const notes = sortNotes(state.notes.filter(n => n.brand_id === b.id)).slice(0, 3);
+  return `<div class="cards auto">${stat(admin ? `<select class="input compact plain" data-change="project-status" aria-label="Estado del proyecto">${Object.entries(PROJECT_STATUS).map(([k, v]) => `<option value="${k}" ${k === st ? 'selected' : ''}>${v}</option>`).join('')}</select>` : esc(PROJECT_STATUS[st]), 'Estado del proyecto')}${stat(dl ? esc(fmtDay(b.project_deadline)) : 'Sin fecha', (() => { if (!dl || st === 'delivered') return 'Fecha de entrega'; const n = Math.round((asDate(b.project_deadline) - asDate(localISO())) / 864e5); return n < 0 ? `Entrega · hace ${-n} d` : n === 0 ? 'Entrega · hoy' : `Entrega · faltan ${n} d`; })(), dl && dl.tone === 'bad' && st !== 'delivered' ? 'bad' : '')}${admin ? stat(tp.total ? tp.pct + '%' : '—', `Avance · ${tp.done}/${tp.total} tareas`) : ''}${b.project_budget ? stat(money(b.project_budget, cur), 'Presupuesto') : ''}</div>`
+    + (b.project_brief ? `<section class="panel" style="margin-top:14px"><h3 class="section-title">Brief del proyecto</h3><p style="white-space:pre-line;margin:0">${esc(b.project_brief)}</p></section>` : '')
+    + (rows.length || admin ? `<section class="panel" style="margin-top:14px"><div class="toolbar" style="margin-bottom:8px"><h3 class="section-title" style="margin:0">Cobros</h3>${admin ? '<button class="secondary" data-act="f" data-f="new-charge">+ Cobro</button>' : ''}</div>${chargeSummary(rows)}<div class="ledger" style="margin-top:12px">${rows.slice(0, 4).map(r => ledgerRow(r, false)).join('') || empty('Sin cobros todavía.')}</div></section>` : '')
+    + (admin ? `<div class="grid-two" style="margin-top:14px"><section class="panel"><div class="toolbar" style="margin-bottom:8px"><h3 class="section-title" style="margin:0">Próximas tareas</h3><button class="secondary" data-act="modal" data-type="task">+ Tarea</button></div><div class="task-list flat">${open.map(x => taskRow(x, false)).join('') || empty('Sin tareas abiertas.')}</div></section><section class="panel"><h3 class="section-title">Notas</h3>${state.v3 ? noteBar(b.id, false) + notes.map(n => noteRow(n, false)).join('') : v3Banner()}</section></div>` : '');
+}
+
 function refCards(refs) {
   return `<div class="ref-grid">${refs.map(r => `<article class="brand-card">${r.image_url ? `<img class="ref-image" src="${esc(safeUrl(r.image_url))}" loading="lazy" referrerpolicy="no-referrer" alt="Referencia ${esc(r.title)}">` : ''}<strong>${esc(r.title)}</strong><p class="subtle" style="font-size:13px">${esc(r.description || r.notes || '')}</p><div class="chips">${pill(nameBrand(r.brand_id))}${pill(lbl(r.content_type))}${pill(r.platform || 'Otros')}${isAdmin() && state.content.some(c => c.reference_id === r.id) ? pill('En calendario', 'ok') : ''}</div>${r.reference_url ? `<p><a target="_blank" rel="noopener noreferrer" href="${esc(safeUrl(r.reference_url))}">Ver referencia ↗</a></p>` : ''}${isAdmin() ? `<div class="actions card-actions"><button class="primary" data-act="ref-plan" data-id="${esc(r.id)}">→ Calendario</button><button class="secondary" data-act="modal" data-type="reference" data-id="${esc(r.id)}">Editar</button><button class="muted-btn danger" data-act="delete-ref" data-id="${esc(r.id)}">Eliminar</button></div>` : ''}</article>`).join('') || empty('Sin referencias guardadas.')}</div>`;
 }
@@ -824,14 +1002,36 @@ function viewBilling(b) {
   if (isAdmin() && !fin.cobros) h += `<div class="banner warn"><div><b>Falta un paso en Supabase.</b> Ejecuta el SQL <code>10-cobros.sql</code> para activar adjuntos y datos fiscales (guía: ACTUALIZAR-v2.9.md).</div></div>`;
   return h + totalsCards(billingTotals(infos)) + `<section class="panel" style="margin-top:16px"><p class="subtle" style="font-size:13px;margin-top:0">Al cerrar un periodo se genera su notificación de cobro. Los importes cerrados no cambian aunque se modifique el plan. Es un documento informativo; no sustituye una factura legal.</p><div class="table-wrap"><table class="data-table stack"><thead><tr><th>Periodo</th><th>Documento</th><th>Total</th><th>Pagado</th><th>Pendiente</th><th>Vence</th><th>Estado</th><th></th></tr></thead><tbody>${invoiceRows(infos, false) || '<tr><td colspan="8">Sin periodos cerrados todavía.</td></tr>'}</tbody></table></div></section>`;
 }
+const monthName = key => { const [y, m] = key.split('-').map(Number); const n = MONTHS[m - 1]; return `${n[0].toUpperCase()}${n.slice(1)} ${y}`; };
+function financeRows() {
+  const ff = state.ff; let rows = byBrand(ledgerRows());
+  if (ff.client !== 'all') { const ids = new Set(state.brands.filter(b => b.client_id === ff.client).map(b => b.id)); rows = rows.filter(r => ids.has(r.brand)); }
+  if (ff.brand !== 'all') rows = rows.filter(r => r.brand === ff.brand);
+  if (ff.from) rows = rows.filter(r => r.date >= ff.from);
+  if (ff.to) rows = rows.filter(r => r.date <= ff.to);
+  if (ff.status === 'open') rows = rows.filter(r => r.issued && (r.code === 'pending' || r.code === 'partial'));
+  else if (ff.status !== 'all') rows = rows.filter(r => r.code === ff.status);
+  return rows;
+}
+function monthChart(groups) {
+  const keys = Object.keys(groups).sort().slice(-12), cur = new Set(keys.flatMap(k => groups[k].filter(r => r.issued).map(r => r.cur)));
+  if (!keys.length || cur.size !== 1) return '';
+  const c = [...cur][0], tot = k => groups[k].filter(r => r.issued).reduce((a, r) => ({ b: a.b + r.total, p: a.p + Math.min(r.paid, r.total) }), { b: 0, p: 0 }), max = Math.max(1, ...keys.map(k => tot(k).b));
+  return `<section class="panel chart-panel"><h3 class="section-title">Facturación por mes</h3><div class="mchart" role="img" aria-label="Facturado y cobrado por mes">${keys.map(k => { const t = tot(k); return `<div class="mcol" title="${esc(monthName(k))}: ${esc(money(t.b, c))} facturado, ${esc(money(t.p, c))} cobrado"><div class="mbar"><i class="bill" style="height:${Math.round(t.b / max * 100)}%"></i><i class="paid" style="height:${Math.round(t.p / max * 100)}%"></i></div><small>${esc(MONTHS[+k.slice(5) - 1].slice(0, 3))}</small></div>`; }).join('')}</div><p class="footnote" style="margin:6px 0 0"><span class="lg bill"></span> Facturado <span class="lg paid"></span> Cobrado</p></section>`;
+}
 function viewFinance() {
   if (fin.error) return head('Finanzas') + finError();
-  const infos = fin.invoices.map(invoiceInfo).filter(x => x.plan && (state.brand === 'all' || x.brand === state.brand)).sort((a, b) => (b.per?.starts_on || '').localeCompare(a.per?.starts_on || ''));
-  const att = attentionItems().filter(a => a.section === 'billing' || a.section === 'plan');
-  return head('Finanzas', 'Cobros y cierres de todas tus marcas.', `<button class="muted-btn" data-act="export" data-id="finance">${ic('download', 16)} CSV</button>`)
-    + totalsCards(billingTotals(infos))
-    + (att.length ? `<section class="panel" style="margin-top:16px"><h3 class="section-title">Pendiente de hacer</h3><div class="list">${att.map(a => rowBtn(`data-act="focus" data-brand="${esc(a.brand)}" data-section="${a.section}"`, `<span class="dot ${a.tone}"></span><span class="grow"><b>${esc(a.title)}</b><small>${esc(a.sub)}</small></span>`)).join('')}</div></section>` : '')
-    + `<section class="panel" style="margin-top:16px"><h3 class="section-title">Facturas</h3><div class="table-wrap"><table class="data-table stack"><thead><tr><th>Marca</th><th>Periodo</th><th>Documento</th><th>Total</th><th>Pagado</th><th>Pendiente</th><th>Vence</th><th>Estado</th><th></th></tr></thead><tbody>${invoiceRows(infos, true) || '<tr><td colspan="9">Todavía no hay facturas.</td></tr>'}</tbody></table></div></section>`;
+  const ff = state.ff, rows = financeRows(), groups = {};
+  rows.forEach(r => { (groups[(r.date || '0000-00').slice(0, 7)] ||= []).push(r); });
+  const keys = Object.keys(groups).sort().reverse(), t = ledgerTotals(rows), clientBrands = ff.client === 'all' ? state.brands : state.brands.filter(b => b.client_id === ff.client);
+  const att = attentionItems().filter(a => ['billing', 'plan', 'charges'].includes(a.section));
+  const rng = (id, label) => `<button class="chip-btn" data-act="ff-range" data-id="${id}">${label}</button>`;
+  return head('Finanzas', 'Toda tu facturación en un sitio, mes a mes.', `<button class="muted-btn" data-act="export" data-id="finance">${ic('download', 16)} CSV</button><button class="primary" data-act="pick-project">+ Cobro de proyecto</button>`)
+    + `<div class="task-filters"><div class="chips-row">${rng('month', 'Este mes')}${rng('last', 'Mes pasado')}${rng('year', 'Este año')}${rng('all', 'Todo')}</div><div class="filter-row"><label class="label">Desde<input class="input compact" type="date" value="${esc(ff.from)}" data-change="ff" data-k="from"></label><label class="label">Hasta<input class="input compact" type="date" value="${esc(ff.to)}" data-change="ff" data-k="to"></label><label class="label">Cliente<select class="input compact" data-change="ff" data-k="client"><option value="all">Todos</option>${state.clients.map(c => `<option value="${esc(c.id)}" ${ff.client === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label><label class="label">Marca / proyecto<select class="input compact" data-change="ff" data-k="brand"><option value="all">Todos</option>${clientBrands.map(b => `<option value="${esc(b.id)}" ${ff.brand === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label><label class="label">Estado<select class="input compact" data-change="ff" data-k="status">${[['all', 'Todos'], ['open', 'Por cobrar'], ['overdue', 'Atrasados'], ['paid', 'Pagados']].map(([v, l]) => `<option value="${v}" ${ff.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div></div>`
+    + totalsCards({ billed: t.billed, paid: t.paid, left: t.left, over: {}, overdue: t.overdue })
+    + (att.length && ff.status === 'all' && !ff.from && !ff.to && ff.client === 'all' && ff.brand === 'all' ? `<section class="panel" style="margin-top:16px"><h3 class="section-title">Pendiente de hacer</h3><div class="list">${att.map(a => rowBtn(`data-act="focus" data-brand="${esc(a.brand)}" data-section="${a.section}"`, `<span class="dot ${a.tone}"></span><span class="grow"><b>${esc(a.title)}</b><small>${esc(a.sub)}</small></span>`)).join('')}</div></section>` : '')
+    + monthChart(groups)
+    + (keys.length ? keys.map(k => { const mt = ledgerTotals(groups[k]); return `<section class="month-block"><div class="month-head"><h3>${esc(monthName(k))}</h3><span class="subtle">Facturado <b>${esc(fmtMap(mt.billed))}</b> · Cobrado <b>${esc(fmtMap(mt.paid))}</b>${fmtMap(mt.left) !== money(0) ? ` · Pendiente <b>${esc(fmtMap(mt.left))}</b>` : ''}</span></div><div class="ledger">${groups[k].map(r => ledgerRow(r, true)).join('')}</div></section>`; }).join('') : `<div style="margin-top:16px">${empty('No hay cobros con estos filtros.')}</div>`);
 }
 
 // ---------- ACTIVIDAD (registro de cambios; requiere el SQL v2.5) ----------
@@ -950,46 +1150,55 @@ async function uploadInvoiceFile(file, folder) {
 // ---------- notificación de cobro (documento informativo) ----------
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const fmtNum = n => new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(num(n));
-function noticeHtml(info) {
-  const { i, per, plan, cur } = info; if (!plan || !per) return '';
-  const rate = num(i.exchange_rate) > 0 && plan.local_currency ? num(i.exchange_rate) : 0, loc = plan.local_currency || '';
-  const dual = v => (rate ? `<small class="n-loc">${esc(loc)} ${fmtNum(v * rate)}</small>` : '');
-  const [yy, mm] = per.starts_on.split('-').map(Number), month = MONTHS[mm - 1], ref = `${month} ${yy}`;
-  const brand = nameBrand(info.brand), client = plan.billing_name || brand;
+function planDoc(info) {
+  const { i, per, plan, cur } = info; if (!plan || !per) return null;
+  const [yy, mm] = per.starts_on.split('-').map(Number), month = MONTHS[mm - 1];
   const deliveries = periodDeliveries(per.id).filter(d => d.kind !== 'included' && d.status === 'completed');
-  const lines = [{ t: plan.title || 'Plan mensual', s: `Ciclo ${fmtDay(per.starts_on)} – ${fmtDay(per.ends_on)}`, v: num(plan.base_fee) }, ...deliveries.map(d => ({ t: d.title, s: d.notes || lbl(d.kind), v: num(d.unit_price) * num(d.quantity) }))];
+  const extras = deliveries.map(d => ({ t: d.title, s: d.notes || lbl(d.kind), v: num(d.unit_price) * num(d.quantity) }));
   // El plan puede haber cambiado desde el cierre: la cuota real sale del subtotal guardado.
-  lines[0].v = num(i.subtotal) - deliveries.reduce((x, d) => x + num(d.unit_price) * num(d.quantity), 0);
-  const files = fin.files.filter(f => f.invoice_id === i.id), tax = num(i.tax_amount);
-  const lastPay = info.pays[0];
-  const note = i.pay_note || (info.code === 'paid' ? `Recibimos ${money(info.paid, cur)}${lastPay ? ' el ' + fmtDay(lastPay.paid_on) : ''}. ¡Gracias!` : info.code === 'partial' ? `Recibimos ${money(info.paid, cur)}. Falta ${money(info.left, cur)}.` : info.code === 'overdue' ? `Pago atrasado desde el ${fmtDay(info.due)}.${plan.payment_methods ? ' Medios de pago: ' + plan.payment_methods : ''}` : plan.payment_methods ? `Medios de pago: ${plan.payment_methods}` : `Vence el ${fmtDay(info.due)}`);
+  const lines = [{ t: plan.title || 'Plan mensual', s: `Ciclo ${fmtDay(per.starts_on)} – ${fmtDay(per.ends_on)}`, v: num(i.subtotal) - extras.reduce((x, e) => x + e.v, 0) }, ...extras];
+  return { info, brand: nameBrand(info.brand), kicker: 'Resumen de servicios', titleHtml: `Servicios de <b>${esc(month)}</b>`, client: plan.billing_name || nameBrand(info.brand), taxId: plan.tax_id, address: plan.billing_address, issued: i.issued_on || String(i.created_at).slice(0, 10), ref: `${month} ${yy}`, lines, subtotal: num(i.subtotal), tax: num(i.tax_amount), taxPct: plan.tax_percent, total: num(i.total_amount), cur, rate: num(i.exchange_rate) > 0 && plan.local_currency ? num(i.exchange_rate) : 0, loc: plan.local_currency || '', methods: plan.payment_methods, note: i.pay_note, files: fin.files.filter(f => f.invoice_id === i.id), payDate: info.pays[0]?.paid_on, manage: `data-act="f" data-f="manage-invoice" data-invoice="${esc(i.id)}"`, title: `${nameBrand(info.brand)} · ${fmtDay(per.starts_on)} – ${fmtDay(per.ends_on)}`, code: info.code };
+}
+function chargeDoc(info) {
+  const { c, cur } = info, b = brandById(c.brand_id) || {}, words = String(c.title).trim().split(/\s+/), last = words.pop();
+  const sub = num(c.amount);
+  return { info, brand: b.name || 'Proyecto', kicker: 'Cobro de proyecto', titleHtml: `${esc(words.join(' '))}${words.length ? ' ' : ''}<b>${esc(last || '')}</b>`, client: b.billing_name || b.name, taxId: b.tax_id, address: b.billing_address, issued: c.issued_on, ref: b.name || 'Proyecto', lines: [{ t: c.title, s: c.notes || 'Servicio de proyecto', v: sub }], subtotal: sub, tax: sub * num(c.tax_percent) / 100, taxPct: c.tax_percent, total: info.total, cur, rate: num(c.exchange_rate) > 0 && b.local_currency ? num(c.exchange_rate) : 0, loc: b.local_currency || '', methods: b.payment_methods, note: c.pay_note, files: fin.cfiles.filter(f => f.charge_id === c.id), payDate: c.paid_on, manage: `data-act="f" data-f="edit-charge" data-charge="${esc(c.id)}"`, title: `${b.name || 'Proyecto'} · ${c.title}`, code: info.code };
+}
+function noticeDocOf(id) {
+  const i = fin.invoices.find(x => x.id === id); if (i) return planDoc(invoiceInfo(i));
+  const c = fin.charges.find(x => x.id === id); return c ? chargeDoc(chargeInfo(c)) : null;
+}
+function noticeHtml(d) {
+  if (!d) return '';
+  const { info, cur, rate, loc } = d;
+  const dual = v => (rate ? `<small class="n-loc">${esc(loc)} ${fmtNum(v * rate)}</small>` : '');
+  const note = d.note || (info.code === 'paid' ? `Recibimos ${money(info.paid, cur)}${d.payDate ? ' el ' + fmtDay(d.payDate) : ''}. ¡Gracias!` : info.code === 'partial' ? `Recibimos ${money(info.paid, cur)}. Falta ${money(info.left, cur)}.` : info.code === 'overdue' ? `Pago atrasado desde el ${fmtDay(info.due)}.${d.methods ? ' Medios de pago: ' + d.methods : ''}` : d.methods ? `Medios de pago: ${d.methods}` : `Vence el ${fmtDay(info.due)}`);
   const tcls = { ok: 'ok', bad: 'bad', warn: 'warn', muted: '' }[info.tone] || '';
   return `<article class="notice" id="notice-sheet"><header class="n-top"><div class="n-logo">LE<br>STUDIO.</div><span class="n-chip">Notificación de cobro</span></header>
-<p class="n-kicker">${esc(brand)} · Resumen de servicios</p><h1 class="n-title">Servicios de <b>${esc(month)}</b></h1>
-<div class="n-meta"><div><span>Cliente</span><b>${esc(client)}</b></div>${plan.tax_id ? `<div><span>RIF / NIF</span><b>${esc(plan.tax_id)}</b></div>` : ''}<div><span>Emitido</span><b>${fmtDay(i.issued_on || String(i.created_at).slice(0, 10))}</b></div><div><span>Referente a</span><b>${esc(ref)}</b></div></div>
-${plan.billing_address ? `<p class="n-addr">${esc(plan.billing_address)}</p>` : ''}
-<div class="n-lines">${lines.map((l, k) => `<div class="n-line"><span class="n-num">${k + 1}</span><div class="n-desc"><b>${esc(l.t)}</b><small>${esc(l.s)}</small></div><div class="n-amt"><b>${money(l.v, cur)}</b>${dual(l.v)}</div></div>`).join('')}</div>
-${tax > 0.004 ? `<div class="n-sum"><div><span>Subtotal</span><div><b>${money(i.subtotal, cur)}</b>${dual(num(i.subtotal))}</div></div><div><span>Impuestos ${fNum(plan.tax_percent)}%</span><div><b>${money(tax, cur)}</b>${dual(tax)}</div></div></div>` : ''}
-<div class="n-total"><span>Total a pagar</span><div><b>${money(i.total_amount, cur)}</b>${dual(num(i.total_amount))}</div></div>
+<p class="n-kicker">${esc(d.brand)} · ${esc(d.kicker)}</p><h1 class="n-title">${d.titleHtml}</h1>
+<div class="n-meta"><div><span>Cliente</span><b>${esc(d.client)}</b></div>${d.taxId ? `<div><span>RIF / NIF</span><b>${esc(d.taxId)}</b></div>` : ''}<div><span>Emitido</span><b>${fmtDay(d.issued)}</b></div><div><span>Referente a</span><b>${esc(d.ref)}</b></div></div>
+${d.address ? `<p class="n-addr">${esc(d.address)}</p>` : ''}
+<div class="n-lines">${d.lines.map((l, k) => `<div class="n-line"><span class="n-num">${k + 1}</span><div class="n-desc"><b>${esc(l.t)}</b><small>${esc(l.s)}</small></div><div class="n-amt"><b>${money(l.v, cur)}</b>${dual(l.v)}</div></div>`).join('')}</div>
+${d.tax > 0.004 ? `<div class="n-sum"><div><span>Subtotal</span><div><b>${money(d.subtotal, cur)}</b>${dual(d.subtotal)}</div></div><div><span>Impuestos ${fNum(d.taxPct)}%</span><div><b>${money(d.tax, cur)}</b>${dual(d.tax)}</div></div></div>` : ''}
+<div class="n-total"><span>Total a pagar</span><div><b>${money(d.total, cur)}</b>${dual(d.total)}</div></div>
 <div class="n-status"><span class="n-pill ${tcls}">${esc(info.label)}</span><p>${esc(note)}</p></div>
 ${rate ? `<p class="n-foot-note">Equivalente en ${esc(loc)} calculado a la tasa indicada (${fmtNum(rate)} ${esc(loc)}/${esc(cur)}).</p>` : ''}
-<footer class="n-foot"><span>LE STUDIO.</span><span>${files.length ? (files.length > 1 ? 'Facturas adjuntas' : 'Factura adjunta') : esc(brand)}</span><span>Documento informativo · No es factura legal</span></footer></article>`;
+<footer class="n-foot"><span>LE STUDIO.</span><span>${d.files.length ? (d.files.length > 1 ? 'Facturas adjuntas' : 'Factura adjunta') : esc(d.brand)}</span><span>Documento informativo · No es factura legal</span></footer></article>`;
 }
-function openNotice(invoiceId) {
-  const i = fin.invoices.find(x => x.id === invoiceId); if (!i) return;
-  const info = invoiceInfo(i), files = fin.files.filter(f => f.invoice_id === i.id);
+function openNotice(id) {
+  const d = noticeDocOf(id); if (!d) return;
   openModal({
-    title: 'Notificación de cobro', eyebrow: `${nameBrand(info.brand)} · ${fmtDay(info.per?.starts_on)} – ${fmtDay(info.per?.ends_on)}`, cls: 'wide notice-modal',
-    body: noticeHtml(info) + (files.length ? `<div class="n-files"><b>Adjuntos</b>${files.map(f => `<a class="secondary" href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener">${ic('download', 14)} ${esc(f.name)}</a>`).join('')}</div>` : '')
-      + `<div class="modal-actions"><span class="grow"></span>${isAdmin() ? `<button class="muted-btn" data-act="f" data-f="manage-invoice" data-invoice="${esc(i.id)}">Gestionar cobro</button>` : ''}<button class="muted-btn" data-act="close-modal">Cerrar</button><button class="primary" data-act="print-notice" data-invoice="${esc(i.id)}">${ic('download', 16)} Imprimir / PDF</button></div>`
+    title: 'Notificación de cobro', eyebrow: d.title, cls: 'wide notice-modal',
+    body: noticeHtml(d) + (d.files.length ? `<div class="n-files"><b>Adjuntos</b>${d.files.map(f => `<a class="secondary" href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener">${ic('download', 14)} ${esc(f.name)}</a>`).join('')}</div>` : '')
+      + `<div class="modal-actions"><span class="grow"></span>${isAdmin() ? `<button class="muted-btn" ${d.manage}>Gestionar cobro</button>` : ''}<button class="muted-btn" data-act="close-modal">Cerrar</button><button class="primary" data-act="print-notice" data-invoice="${esc(id)}">${ic('download', 16)} Imprimir / PDF</button></div>`
   });
 }
-function printNotice(invoiceId) {
-  const i = fin.invoices.find(x => x.id === invoiceId); if (!i) return;
-  const info = invoiceInfo(i), w = window.open('', '_blank');
+function printNotice(id) {
+  const d = noticeDocOf(id); if (!d) return;
+  const w = window.open('', '_blank');
   if (!w) { message('Permite las ventanas emergentes para imprimir el cobro.', 'bad'); return; }
-  w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Cobro · ${esc(nameBrand(info.brand))} · ${esc(info.i.number || '')}</title><link rel="stylesheet" href="${new URL('/notice.css?v=' + VERSION, location.href).href}"></head><body class="notice-page">${noticeHtml(info)}</body></html>`);
-  w.document.close(); setTimeout(() => { w.focus(); w.print(); }, 600);
+  w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Cobro · ${esc(d.title)}</title><link rel="stylesheet" href="${new URL('/notice.css?v=' + VERSION, location.href).href}"></head><body class="notice-page">${noticeHtml(d)}</body></html>`);
+  w.document.close(); setTimeout(() => { w.focus(); w.print(); }, 700);
 }
 async function saveEntity(table, id, vals) {
   const rows = id ? await write(table, 'PATCH', vals, eq('id', id)) : await write(table, 'POST', vals);
@@ -1018,7 +1227,10 @@ function openEntity(type, id, clientDefault) {
       body = fld('name', 'Nombre de la marca', x.name, 'text', { req: 1 }) + sel('client_id', 'Cliente / empresa', state.clients.map(c => [c.id, c.name]), x.client_id || clientDefault)
         + fld('logo_url', 'URL del logo (https://)', x.logo_url, 'url') + fileFld('logo_file', 'O sube un logo (PNG, JPG o WebP)')
         + fld('primary_color', 'Color principal', x.primary_color || '#032167', 'text', { ph: '#032167', attrs: 'pattern="#[0-9a-fA-F]{6}" title="Formato #RRGGBB"' }) + fld('secondary_color', 'Color secundario', x.secondary_color, 'text', { ph: '#FB72A5', attrs: 'pattern="#[0-9a-fA-F]{6}" title="Formato #RRGGBB"' })
-        + fld('website_url', 'Sitio web', x.website_url, 'url') + fld('instagram_url', 'Instagram', x.instagram_url) + fld('brand_voice', 'Personalidad / tono de marca', x.brand_voice, 'text', { full: 1 }) + area('description', 'Descripción', x.description); break;
+        + fld('website_url', 'Sitio web', x.website_url, 'url') + fld('instagram_url', 'Instagram', x.instagram_url) + fld('brand_voice', 'Personalidad / tono de marca', x.brand_voice, 'text', { full: 1 }) + area('description', 'Descripción', x.description)
+        + (state.v3 ? `<div class="full-col sep"></div>` + sel('kind', 'Tipo de trabajo', [['social', 'Redes sociales · plan mensual'], ['project', 'Proyecto puntual (web, branding…)']], x.kind || 'social', { full: 1 })
+          + `<div class="proj-only full-col">` + `<div class="modal-grid" style="padding:0">` + sel('project_status', 'Estado del proyecto', Object.entries(PROJECT_STATUS), x.project_status || 'active') + fld('project_deadline', 'Fecha de entrega', x.project_deadline, 'date') + fld('project_budget', 'Presupuesto acordado', x.project_budget ?? '', 'number', { min: 0 }) + fld('local_currency', 'Moneda local (ej. Bs)', x.local_currency)
+          + area('project_brief', 'Brief: qué se va a hacer', x.project_brief) + `<p class="subtle full-col" style="margin:0">Datos para el documento de cobro (opcionales)</p>` + fld('billing_name', 'Razón social', x.billing_name, 'text', { full: 1 }) + fld('tax_id', 'RIF / NIF', x.tax_id) + fld('payment_methods', 'Medios de pago', x.payment_methods) + fld('billing_address', 'Dirección fiscal', x.billing_address, 'text', { full: 1 }) + `</div></div>` : ''); break;
     case 'reference': x = state.refs.find(v => v.id === id) || {}; title = id ? 'Editar referencia' : 'Guardar referencia'; table = 'content_references';
       body = brandSel(x.brand_id) + fld('title', 'Título', x.title, 'text', { req: 1 }) + sel('content_type', 'Formato', opt(['reel', 'story', 'carousel', 'post', 'video', 'other']), x.content_type) + fld('platform', 'Plataforma (Instagram, Pinterest…)', x.platform)
         + fld('reference_url', 'Enlace de referencia', x.reference_url, 'url', { full: 1 }) + fld('image_url', 'URL de la imagen (opcional)', x.image_url, 'url', { full: 1 }) + fileFld('image_file', 'O sube una imagen de referencia') + area('description', 'Descripción', x.description) + area('notes', 'Notas', x.notes); break;
@@ -1034,7 +1246,8 @@ function openEntity(type, id, clientDefault) {
   const extra = (type === 'content' && id ? `<button type="button" class="secondary" data-act="send-approval" data-id="${esc(id)}">Solicitar aprobación</button>` : '')
     + ((type === 'content' || type === 'task') && id ? `<button type="button" class="muted-btn danger" data-act="delete-entity" data-table="${table}" data-id="${esc(id)}">Eliminar</button>` : '');
   openModal({
-    title, body, extra, onSubmit: async fd => {
+    title, body, extra, onOpen: type === 'brand' ? root => { const k = root.querySelector('[name=kind]'), box = root.querySelector('.proj-only'); if (!k || !box) return; const sync = () => { box.style.display = k.value === 'project' ? '' : 'none'; if (k.value !== 'project') box.querySelectorAll('input,select,textarea').forEach(el => { el.disabled = true; }); else box.querySelectorAll('input,select,textarea').forEach(el => { el.disabled = false; }); }; k.onchange = sync; sync(); } : undefined,
+    onSubmit: async fd => {
       const logoFile = fd.get('logo_file'), imageFile = fd.get('image_file'), mediaFile = fd.get('media_file');
       ['logo_file', 'image_file', 'media_file'].forEach(k => fd.delete(k));
       const vals = Object.fromEntries(fd); Object.keys(vals).forEach(k => { if (vals[k] === '') vals[k] = null; });
@@ -1142,6 +1355,41 @@ const F = {
       await write('plan_periods', 'PATCH', { starts_on: v.starts_on, ends_on: v.ends_on }, eq('id', per.id));
     }
   }),
+  'new-charge': ctx => F['edit-charge'](ctx, true),
+  'edit-charge': ({ b }, isNew, el) => {
+    const c = isNew ? null : fin.charges.find(x => x.id === el?.dataset.charge), brand = c ? brandById(c.brand_id) : b;
+    if (!brand) return;
+    const info = c ? chargeInfo(c) : null, files = c ? fin.cfiles.filter(f => f.charge_id === c.id) : [], curDef = c?.currency || (brandCharges(brand.id)[0]?.currency) || 'EUR';
+    openModal({
+      title: c ? 'Editar cobro' : 'Nuevo cobro', eyebrow: brand.name,
+      extra: c ? `<button type="button" class="muted-btn danger" data-act="delete-charge" data-id="${esc(c.id)}">Eliminar</button>` : '',
+      body: fld('title', 'Concepto (ej. Anticipo 50%)', c?.title || '', 'text', { req: 1, full: 1 }) + fld('notes', 'Detalle (aparece bajo el concepto)', c?.notes || '', 'text', { full: 1 })
+        + fld('amount', 'Importe sin impuestos', c?.amount ?? '', 'number', { req: 1, min: 0 }) + fld('tax_percent', 'Impuestos (%)', c?.tax_percent ?? 0, 'number', { min: 0 }) + sel('currency', 'Moneda', [['EUR', 'EUR (€)'], ['USD', 'USD ($)']], curDef)
+        + fld('issued_on', 'Fecha de emisión', c?.issued_on || localISO(), 'date', { req: 1 }) + fld('due_on', 'Vence (vacío = 5 días tras la emisión)', c?.due_on || '', 'date')
+        + `<div class="full-col sep"></div>` + sel('pay_status', 'Estado del cobro', [['pending', 'Pendiente'], ['partial', 'Abonado (pago parcial)'], ['paid', 'Pagado']], info ? (info.code === 'paid' ? 'paid' : info.paid > 0 ? 'partial' : 'pending') : 'pending')
+        + fld('paid_amount', 'Recibido hasta ahora', c?.paid_amount ?? 0, 'number', { min: 0 }) + fld('paid_on', 'Fecha del último pago', c?.paid_on || localISO(), 'date') + fld('exchange_rate', `Tasa de cambio ${brand.local_currency ? '(' + brand.local_currency + ' por moneda)' : '(opcional)'}`, c?.exchange_rate ?? '', 'number', { min: 0 })
+        + fld('pay_note', 'Nota visible en el cobro', c?.pay_note || '', 'text', { full: 1 }) + sel('status', 'Documento', [['issued', 'Emitido'], ['cancelled', 'Anulado']], c?.status || 'issued')
+        + `<div class="full-col sep"></div><b class="full-col" style="font-size:12px">Archivos adjuntos (visibles para el cliente)</b>${files.map(f => `<div class="sum-row full-col"><a href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener">${esc(f.name)}</a><button type="button" class="muted-btn danger" data-act="delete-file" data-table="project_charge_files" data-id="${esc(f.id)}">Quitar</button></div>`).join('')}<label class="label full-col">Añadir factura o archivo (PDF, PNG, JPG · máx. 10 MB)<input name="attach" type="file" accept="application/pdf,image/png,image/jpeg,image/webp" class="input"></label>` + fld('attach_name', 'Nombre del archivo (ej. Factura dominio)', '', 'text', { full: 1 }),
+      onOpen: root => {
+        const st = root.querySelector('[name=pay_status]'), paid = root.querySelector('[name=paid_amount]'), amt = root.querySelector('[name=amount]'), tax = root.querySelector('[name=tax_percent]');
+        const total = () => num(amt.value) * (1 + num(tax.value) / 100);
+        st.onchange = () => { if (st.value === 'paid') paid.value = total().toFixed(2); else if (st.value === 'pending') paid.value = 0; };
+      },
+      onSubmit: async fd => {
+        const v = Object.fromEntries(fd), amount = num(v.amount), taxp = num(v.tax_percent), total = amount * (1 + taxp / 100);
+        let paid = num(v.paid_amount);
+        if (amount < 0) throw Error('El importe no puede ser negativo.');
+        if (v.pay_status === 'paid') paid = total; else if (v.pay_status === 'pending') paid = 0;
+        else if (!(paid > 0 && paid < total - 0.005)) throw Error('Para «Abonado» indica un importe recibido mayor que cero y menor que el total.');
+        const file = fd.get('attach'), hasFile = file && file.size;
+        if (hasFile && file.size > 10 * 1024 * 1024) throw Error('El archivo debe pesar menos de 10 MB.');
+        const body = { brand_id: brand.id, title: v.title.trim(), notes: v.notes.trim() || null, amount, tax_percent: taxp, currency: v.currency, issued_on: v.issued_on, due_on: v.due_on || null, paid_amount: paid, paid_on: paid > 0 ? v.paid_on || localISO() : null, pay_note: v.pay_note.trim() || null, exchange_rate: v.exchange_rate === '' ? null : num(v.exchange_rate), status: v.status };
+        const rows = await write('project_charges', c ? 'PATCH' : 'POST', body, c ? eq('id', c.id) : '');
+        const id = c?.id || rows?.[0]?.id;
+        if (hasFile && id) await write('project_charge_files', 'POST', { charge_id: id, name: v.attach_name.trim() || file.name, url: await uploadInvoiceFile(file, id) });
+      }
+    });
+  },
   'new-item': ctx => F['edit-item'](ctx, true),
   'edit-item': ({ plan }, isNew, el) => {
     const id = isNew ? null : el?.dataset.item, x = fin.items.find(y => y.id === id) || {};
@@ -1264,8 +1512,9 @@ function downloadCSV(name, rows) {
 function exportData(kind) {
   const b = currentBrand(), slug = s => String(s || 'marca').toLowerCase().replace(/[^a-z0-9]+/g, '-'), day = localISO();
   if (kind === 'metrics' && b) return downloadCSV(`metricas-${slug(b.name)}-${day}.csv`, [['Plataforma', 'Indicador', 'Valor', 'Fecha', 'Tipo', 'Fuente'], ...fin.metrics.filter(x => x.brand_id === b.id).sort((a, c) => a.measured_on.localeCompare(c.measured_on)).map(x => [PLATFORM_LABELS[x.platform] || x.platform, x.metric_label, num(x.value), x.measured_on, x.period_type, x.source || ''])]);
-  const infos = fin.invoices.map(invoiceInfo).filter(x => x.plan && (kind === 'finance' ? (state.brand === 'all' || x.brand === state.brand) : x.brand === b?.id));
-  downloadCSV(`facturacion-${kind === 'finance' ? 'todas' : slug(b?.name)}-${day}.csv`, [['Marca', 'Periodo inicio', 'Periodo fin', 'Documento', 'Estado emisión', 'Estado cobro', 'Total', 'Pagado', 'Pendiente', 'Moneda', 'Vencimiento'], ...infos.map(x => [nameBrand(x.brand), x.per?.starts_on, x.per?.ends_on, x.i.number || '', x.i.status, x.label, num(x.total), num(x.paid), x.i.status === 'issued' ? num(x.left) : 0, x.cur, x.i.due_on || ''])]);
+  if (kind === 'finance') return downloadCSV(`finanzas-${day}.csv`, [['Marca', 'Tipo', 'Concepto', 'Fecha', 'Estado', 'Total', 'Cobrado', 'Pendiente', 'Moneda', 'Vence'], ...financeRows().map(r => [nameBrand(r.brand), r.kind === 'plan' ? 'Plan mensual' : 'Proyecto', r.title, r.date, r.label, num(r.total), num(Math.min(r.paid, r.total)), r.issued ? num(r.left) : 0, r.cur, r.due || ''])]);
+  const infos = fin.invoices.map(invoiceInfo).filter(x => x.plan && x.brand === b?.id);
+  downloadCSV(`facturacion-${slug(b?.name)}-${day}.csv`, [['Marca', 'Periodo inicio', 'Periodo fin', 'Documento', 'Estado emisión', 'Estado cobro', 'Total', 'Pagado', 'Pendiente', 'Moneda', 'Vencimiento'], ...infos.map(x => [nameBrand(x.brand), x.per?.starts_on, x.per?.ends_on, x.i.number || '', x.i.status, x.label, num(x.total), num(x.paid), x.i.status === 'issued' ? num(x.left) : 0, x.cur, x.due || ''])]);
 }
 function printReport() {
   const { b, plan, per } = planCtx();
@@ -1321,7 +1570,17 @@ const ACTIONS = {
   nav: el => go(el.dataset.page, el.dataset.section),
   focus: el => go('workspace', el.dataset.section || 'overview', el.dataset.brand),
   section: el => { closeModal(); state.section = el.dataset.id; pushUrl(); render(); },
-  'tabs-more': () => openModal({ title: 'Más', cls: 'sheet-only', body: `<div class="list">${[['references', 'Referencias', 'image'], ['tasks', 'Tareas', 'list'], ['identity', 'Identidad de marca', 'layers']].map(([id, t, i]) => `<button class="row" data-act="section" data-id="${id}"><span class="ico">${ic(i)}</span><span class="grow"><b>${t}</b></span><span class="row-go">${ic('chevron', 18)}</span></button>`).join('')}</div>` }),
+  'quick-menu': () => openModal({ title: 'Crear', cls: 'sheet-only', body: `<div class="list">${[['task', 'Tarea', 'Algo por hacer, con fecha y prioridad'], ['note', 'Nota rápida', 'Apúntalo antes de que se te olvide'], ['content', 'Publicación', 'Idea o pieza para el calendario'], ['charge', 'Cobro de proyecto', 'Anticipo, entrega final…'], ['brand', 'Cliente o proyecto nuevo', 'Redes mensuales o trabajo puntual']].map(([t, n, d]) => `<button class="row" data-act="${t === 'note' ? 'note-modal' : t === 'charge' ? 'pick-project' : t === 'brand' ? 'new-space' : 'modal'}" data-type="${t}"><span class="grow"><b>${n}</b><small>${d}</small></span><span class="row-go">${ic('chevron', 18)}</span></button>`).join('')}</div>` }),
+  'new-space': () => { closeModal(); if (!state.clients.length) openEntity('client'); else openEntity('brand'); },
+  'note-modal': () => { if (!state.v3) { message('Ejecuta primero el SQL 11 en Supabase.', 'bad'); return; } openModal({ title: 'Nota rápida', body: area('body', 'Nota', '') + sel('brand_id', 'Marca o proyecto (opcional)', [['', 'Sin marca'], ...state.brands.map(b => [b.id, b.name])], state.brand !== 'all' ? state.brand : '', { full: 1 }), submitLabel: 'Guardar', onSubmit: async fd => { const v = Object.fromEntries(fd); if (!v.body.trim()) throw Error('Escribe la nota.'); await write('notes', 'POST', { organization_id: state.org, brand_id: v.brand_id || null, body: v.body.trim() }); } }); },
+  'pick-project': () => {
+    const ps = state.brands.filter(isProject);
+    if (!state.v3) { message('Ejecuta primero el SQL 11 en Supabase.', 'bad'); return; }
+    if (!ps.length) { message('Aún no tienes proyectos. Crea un cliente o proyecto nuevo.', 'bad'); return; }
+    openModal({ title: '¿De qué proyecto es el cobro?', cls: 'sheet-only', body: `<div class="list">${ps.map(b => `<button class="row" data-act="charge-for" data-id="${esc(b.id)}"><span class="grow"><b>${esc(b.name)}</b><small>${esc(state.clients.find(c => c.id === b.client_id)?.name || '')}</small></span><span class="row-go">${ic('chevron', 18)}</span></button>`).join('')}</div>` });
+  },
+  'charge-for': el => { closeModal(); F['edit-charge']({ b: brandById(el.dataset.id) }, true); },
+  'tabs-more': () => { const b = currentBrand(), proj = isProject(b), all = { references: ['Referencias', 'image'], tasks: ['Tareas', 'list'], notes: ['Notas', 'content'], identity: ['Identidad de marca', 'layers'] }, ids = proj ? ['identity'] : ['references', 'tasks', 'notes', 'identity']; openModal({ title: 'Más', cls: 'sheet-only', body: `<div class="list">${ids.map(id => `<button class="row" data-act="section" data-id="${id}"><span class="ico">${ic(all[id][1])}</span><span class="grow"><b>${all[id][0]}</b></span><span class="row-go">${ic('chevron', 18)}</span></button>`).join('')}</div>` }); },
   'new-menu': () => openModal({ title: 'Crear', cls: 'sheet-only', body: `<div class="list">${[['content', 'Publicación', 'Idea o pieza para el calendario'], ['task', 'Tarea', 'Algo por hacer para esta marca'], ['reference', 'Referencia', 'Inspiración visual'], ['metric', 'Métrica', 'Registrar una medición']].map(([t, n, d]) => `<button class="row" ${t === 'metric' ? 'data-act="f" data-f="new-metric"' : `data-act="modal" data-type="${t}"`}><span class="grow"><b>${n}</b><small>${d}</small></span><span class="row-go">${ic('chevron', 18)}</span></button>`).join('')}</div>` }),
   more: () => openMore(),
   search: () => openSearch(),
@@ -1345,7 +1604,15 @@ const ACTIONS = {
   'cal-more': el => openDay(el.dataset.date),
   'cal-add': el => openPlanner({ date: el.dataset.date || '' }),
   'ref-plan': el => openPlanner({ refId: el.dataset.id }),
-  month: el => { const d = Number(el.dataset.id); state.month = d === 0 ? new Date() : new Date(state.month.getFullYear(), state.month.getMonth() + d, 1); render({ keepScroll: true }); },
+  month: el => {
+    const d = Number(el.dataset.id), v = state.calView, c = state.month;
+    state.month = d === 0 ? new Date() : v === 'day' ? new Date(c.getFullYear(), c.getMonth(), c.getDate() + d) : v === 'week' ? new Date(c.getFullYear(), c.getMonth(), c.getDate() + 7 * d) : v === 'year' ? new Date(c.getFullYear() + d, c.getMonth(), 1) : new Date(c.getFullYear(), c.getMonth() + d, 1);
+    render({ keepScroll: true });
+  },
+  'cal-view': el => { state.calView = el.dataset.id; render({ keepScroll: true }); },
+  'cal-goto': el => { state.month = new Date(el.dataset.date + 'T12:00:00'); state.calView = el.dataset.view; render({ keepScroll: true }); },
+  'cal-brand': el => { const id = el.dataset.id; if (state.calHidden.has(id)) state.calHidden.delete(id); else state.calHidden.add(id); render({ keepScroll: true }); },
+  'cal-brand-all': () => { state.calHidden.clear(); render({ keepScroll: true }); },
   'content-view': el => { state.contentView = el.dataset.id; render({ keepScroll: true }); },
   'metric-platform': el => { state.metricPlatform = el.dataset.id; render({ keepScroll: true }); },
   'delete-entity': async el => {
@@ -1357,15 +1624,25 @@ const ACTIONS = {
   'delete-delivery': async el => { if (await deleteRow('plan_deliveries', el.dataset.id, 'Se quitará este trabajo del periodo.', '¿Eliminar el trabajo?')) { closeModal(); await refreshData(); message('Trabajo eliminado.'); } },
   'delete-period': async el => { if (await deleteRow('plan_periods', el.dataset.id, 'Se eliminará el periodo y sus trabajos registrados. No se puede deshacer.', '¿Eliminar el periodo?')) { state.selPeriod = null; closeModal(); await refreshData(); message('Periodo eliminado.'); } },
   'delete-payment': async el => { if (await deleteRow('plan_payments', el.dataset.id, 'Se quitará este pago del cobro.', '¿Quitar el pago?')) { closeModal(); await refreshData(); message('Pago eliminado.'); } },
-  'delete-file': async el => { if (await deleteRow('plan_invoice_files', el.dataset.id, 'Se quitará el adjunto del cobro.', '¿Quitar el archivo?')) { closeModal(); await refreshData(); message('Archivo quitado.'); } },
-  notice: el => openNotice(el.dataset.invoice),
-  'print-notice': el => printNotice(el.dataset.invoice),
+  'delete-charge': async el => { if (await deleteRow('project_charges', el.dataset.id, 'Se eliminará este cobro y sus adjuntos. No se puede deshacer.', '¿Eliminar el cobro?')) { closeModal(); await refreshData(); message('Cobro eliminado.'); } },
+  'task-toggle': async el => { const t = state.tasks.find(x => x.id === el.dataset.id); if (!t) return; const done = t.status !== 'completed'; await write('tasks', 'PATCH', { status: done ? 'completed' : 'pending' }, eq('id', t.id)); await refreshData(); message(done ? 'Tarea hecha ✓' : 'Tarea reabierta.'); },
+  'ff-range': el => { const n = new Date(), y = n.getFullYear(), m = n.getMonth(), iso = d => localISO(d), id = el.dataset.id; state.ff.from = id === 'month' ? iso(new Date(y, m, 1)) : id === 'last' ? iso(new Date(y, m - 1, 1)) : id === 'year' ? `${y}-01-01` : ''; state.ff.to = id === 'month' ? iso(new Date(y, m + 1, 0)) : id === 'last' ? iso(new Date(y, m, 0)) : id === 'year' ? `${y}-12-31` : ''; render({ keepScroll: true }); },
+  'tf-more': (el, e) => { e.preventDefault(); state.tfOpen = !state.tfOpen; render({ keepScroll: true }); },
+  'tf-status': el => { state.tf.status = el.dataset.id; render({ keepScroll: true }); },
+  'quick-task': async () => { const title = $('#qt-title')?.value.trim(), brand = $('#qt-brand')?.value; if (!title) { message('Escribe qué hay que hacer.', 'bad'); return; } if (!brand) { message('Elige una marca.', 'bad'); return; } await write('tasks', 'POST', { brand_id: brand, title, priority: 'medium', status: 'pending', due_date: $('#qt-date')?.value || null }); await refreshData(); message('Tarea añadida.'); },
+  'note-add': async () => { const body = $('#note-body')?.value.trim(); if (!body) { message('Escribe la nota.', 'bad'); return; } await write('notes', 'POST', { organization_id: state.org, brand_id: $('#note-brand')?.value || null, body }); await refreshData(); message('Nota guardada.'); },
+  'note-pin': async el => { const n = state.notes.find(x => x.id === el.dataset.id); if (!n) return; await write('notes', 'PATCH', { pinned: !n.pinned }, eq('id', n.id)); await refreshData(); },
+  'note-del': async el => { if (await deleteRow('notes', el.dataset.id, 'Se borrará esta nota.', '¿Eliminar la nota?')) { await refreshData(); message('Nota eliminada.'); } },
+  'delete-file': async el => { if (await deleteRow(el.dataset.table || 'plan_invoice_files', el.dataset.id, 'Se quitará el adjunto del cobro.', '¿Quitar el archivo?')) { closeModal(); await refreshData(); message('Archivo quitado.'); } },
+  notice: el => openNotice(el.dataset.invoice || el.dataset.charge),
+  'print-notice': el => printNotice(el.dataset.invoice || el.dataset.charge),
   'delete-metric': async el => { if (await deleteRow('brand_metrics', el.dataset.id, 'Se borrará esta medición del historial.', '¿Eliminar la medición?')) { closeModal(); await refreshData(); message('Medición eliminada.'); } },
   f: async el => {
     if (!isAdmin()) { message('Acceso de solo lectura para clientes.'); return; }
     const ctx = planCtx(), name = el.dataset.f, fn = F[name];
     if (!fn) return;
     if (name === 'manage-invoice') return fn(ctx, false, el);
+    if (name === 'new-charge' || name === 'edit-charge') { if (name === 'new-charge' && !ctx.b) { message('Abre primero un proyecto.', 'bad'); return; } return fn(ctx, name === 'new-charge', el); }
     if (!ctx.b) { message('Abre primero una marca.', 'bad'); return; }
     if (name === 'config-plan') return fn(ctx, false, el);
     if (name === 'new-metric' || name === 'edit-metric') return fn(ctx, false, el);
@@ -1389,6 +1666,9 @@ const CHANGES = {
   'content-status': async (el) => { await write('content_items', 'PATCH', { status: el.value }, eq('id', el.dataset.id)); await refreshData(); message('Estado actualizado.'); },
   'task-status': async (el) => { await write('tasks', 'PATCH', { status: el.value }, eq('id', el.dataset.id)); await refreshData(); message('Tarea actualizada.'); },
   period: el => { state.selPeriod = el.value; render({ keepScroll: true }); },
+  ff: el => { state.ff[el.dataset.k] = el.value; if (el.dataset.k === 'client') state.ff.brand = 'all'; render({ keepScroll: true }); },
+  tf: el => { state.tf[el.dataset.k] = el.value; if (el.dataset.k === 'client') state.tf.brand = 'all'; render({ keepScroll: true }); },
+  'project-status': async el => { const b = currentBrand(); if (!b) return; await write('brands', 'PATCH', { project_status: el.value }, eq('id', b.id)); await refreshData(); message('Estado actualizado.'); },
   'delivery-status': async el => { if (!isAdmin()) return; await write('plan_deliveries', 'PATCH', { status: el.value, completed_at: el.value === 'completed' ? new Date().toISOString() : null }, eq('id', el.dataset.id)); await refreshData(); message('Trabajo actualizado.'); }
 };
 
@@ -1464,6 +1744,7 @@ document.addEventListener('change', async e => {
   }
 });
 document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.id === 'qt-title') { e.preventDefault(); ACTIONS['quick-task'](); return; }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && state.session) { e.preventDefault(); if ($('#modal-root').firstChild) closeModal(); else openSearch(); return; }
   if (e.key === 'Escape') { if ($('#confirm-root').firstChild) { confirmBox.cancel?.(); return; } if ($('#modal-root').firstChild) closeModal(); }
   if (e.key === 'Tab') {
