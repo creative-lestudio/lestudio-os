@@ -1,0 +1,47 @@
+/* Notificación de cobro: hoja clara tanto en pantalla como al imprimir */
+.notice{--n-navy:#0a2463;--n-ink:#0a2463;--n-mute:#8a8f9c;--n-card:#fbf9f5;--n-card2:#f0ede6;--n-line:#e6e1d6;
+  background:#fff;color:var(--n-ink);border-radius:18px;padding:34px 36px 22px;font:14px/1.4 -apple-system,"Segoe UI",Poppins,Arial,sans-serif;max-width:760px;margin:0 auto;border:1px solid #ececec}
+.notice *{box-sizing:border-box}
+.n-top{display:flex;justify-content:space-between;align-items:flex-start}
+.n-logo{font-size:30px;line-height:.95;font-weight:400;letter-spacing:-.01em}
+.n-chip{background:#f1efe9;color:var(--n-navy);font-size:9px;letter-spacing:.2em;text-transform:uppercase;padding:9px 16px;border-radius:99px;font-weight:600}
+.n-kicker{margin:46px 0 4px;font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--n-mute)}
+.n-title{margin:0 0 26px;font-size:42px;line-height:1.1;font-weight:300;letter-spacing:-.02em;color:var(--n-navy)}
+.n-title b{font-weight:700}
+.n-meta{display:flex;gap:14px}
+.n-meta>div{flex:1;border-top:3px solid var(--n-navy);padding-top:12px;min-width:0}
+.n-meta span{display:block;font-size:9px;letter-spacing:.2em;text-transform:uppercase;color:var(--n-mute);margin-bottom:6px}
+.n-meta b{font-weight:600;font-size:15px;overflow-wrap:anywhere}
+.n-addr{margin:12px 0 0;font-size:12px;color:var(--n-mute)}
+.n-lines{margin-top:28px;border:1px solid var(--n-line);border-radius:18px;overflow:hidden}
+.n-line{display:flex;align-items:center;gap:14px;padding:16px 22px;background:var(--n-card)}
+.n-line:nth-child(even){background:var(--n-card2)}
+.n-num{flex:none;width:26px;height:26px;border-radius:50%;background:var(--n-navy);color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center}
+.n-desc{flex:1;min-width:0}.n-desc b{display:block;font-weight:600;font-size:16px}
+.n-desc small{display:block;color:var(--n-mute);font-size:11px;margin-top:2px}
+.n-amt{text-align:right;white-space:nowrap}.n-amt b{font-size:17px;font-weight:700}
+.n-loc{display:block;color:var(--n-mute);font-size:11px;font-weight:400;margin-top:2px}
+.n-sum{margin:14px 22px 0}.n-sum>div{display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--n-line);font-size:15px}
+.n-sum>div>div{text-align:right}.n-sum b{font-weight:700}
+.n-total{margin-top:16px;background:var(--n-navy);color:#fff;border-radius:22px;padding:30px 30px;display:flex;justify-content:space-between;align-items:center;gap:16px}
+.n-total span{font-size:9px;letter-spacing:.2em;text-transform:uppercase;opacity:.7}
+.n-total div{text-align:right}.n-total b{display:block;font-size:40px;line-height:1.05;font-weight:700;letter-spacing:-.02em}
+.n-total .n-loc{color:#cfd7ee;font-size:15px;margin-top:6px}
+.n-status{margin-top:14px;background:#f3f1ec;border-radius:18px;padding:16px 20px;display:flex;gap:14px;align-items:center}
+.n-status p{margin:0;font-size:13px}
+.n-pill{flex:none;font-size:9px;letter-spacing:.16em;text-transform:uppercase;font-weight:700;padding:8px 14px;border-radius:99px;background:#fde8bd;color:#8a5a00}
+.n-pill.ok{background:#d6f0e0;color:#14693a}.n-pill.bad{background:#fcd9d6;color:#9c1c14}.n-pill:not(.ok):not(.bad):not(.warn){background:#e8e8ec;color:#555}
+.n-foot-note{margin:10px 4px 0;font-size:11px;color:var(--n-mute)}
+.n-foot{margin-top:70px;border-top:1px solid var(--n-line);padding-top:12px;display:flex;justify-content:space-between;gap:10px;font-size:9px;letter-spacing:.14em;text-transform:uppercase;color:var(--n-mute)}
+.n-files{max-width:760px;margin:14px auto 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.modal.notice-modal{width:min(100%,840px);background:#f5f5f7}
+html[data-theme=dark] .modal.notice-modal{background:#1c1c1e}
+@media(max-width:620px){.notice{padding:22px 16px 16px}.n-title{font-size:30px}.n-meta{flex-wrap:wrap}.n-meta>div{flex:1 1 45%}.n-total b{font-size:28px}.n-line{padding:14px}.n-foot{flex-direction:column;margin-top:30px}}
+.notice-page{margin:0;background:#fff}
+.notice-page .notice{border:0;border-radius:0;max-width:none}
+@media print{
+  @page{size:A4;margin:0}
+  body.modal-open>*:not(#modal-root){display:none!important}
+  .notice-page .notice{padding:44px 50px 24px;min-height:100vh}
+  .notice{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
