@@ -2,7 +2,7 @@
 // LE STUDIO · Social OS  v2.7.0
 // Un solo fichero, sin dependencias. Supabase (Auth + PostgREST + Storage).
 // ============================================================================
-const VERSION = '2.8.0';
+const VERSION = '2.9.0';
 const SUPABASE_URL = 'https://ficuzbnlhyceatnjrnaj.supabase.co';
 const ANON_KEY = 'sb_publishable_Y0xXglHtvsFTqXEBBpx3fg_qHZipxip';
 const SKEY = 'ls-social-session-v25';
@@ -71,7 +71,7 @@ const state = {
   org: null, page: 'home', section: 'overview', brand: 'all', month: new Date(), contentView: 'board',
   selPeriod: null, metricPlatform: 'instagram', activity: null, activityError: null
 };
-const fin = { plans: [], items: [], extras: [], periods: [], deliveries: [], invoices: [], payments: [], metrics: [], valuesTable: false, error: null };
+const fin = { plans: [], items: [], extras: [], periods: [], deliveries: [], invoices: [], payments: [], files: [], cobros: false, metrics: [], valuesTable: false, error: null };
 let lastSync = 0;
 let installPrompt = null;
 
@@ -217,6 +217,8 @@ async function loadFinance() {
       getAll('service_plans', 'select=*&order=started_on.desc'), getAll('service_plan_extras', 'select=*&order=title.asc'),
       getAll('plan_periods', 'select=*&order=starts_on.desc'), getAll('plan_deliveries', 'select=*&order=created_at.asc'),
       getAll('plan_invoices', 'select=*&order=created_at.desc'), getAll('plan_payments', 'select=*&order=paid_on.desc'), getAll('brand_metrics', 'select=*&order=measured_on.desc')]);
+    let files = []; fin.cobros = false;
+    try { files = await getAll('plan_invoice_files', 'select=*&order=created_at.asc'); fin.cobros = true; } catch { /* falta el SQL 10 */ }
     const vmap = new Map(values.map(v => [v.item_id, v.allocation]));
     fin.plans = scoped(plans);
     let ids = new Set(fin.plans.map(p => p.id));
@@ -228,12 +230,13 @@ async function loadFinance() {
     fin.invoices = invoices.filter(x => ids.has(x.period_id));
     ids = new Set(fin.invoices.map(x => x.id));
     fin.payments = payments.filter(x => ids.has(x.invoice_id));
+    fin.files = files.filter(x => ids.has(x.invoice_id));
     fin.metrics = scoped(metrics);
     fin.error = null;
   } catch (e) { fin.error = e.message; console.error('Error cargando plan/facturación', e); }
 }
 
-const snapshot = () => JSON.stringify([state.content, state.approvals, state.feedback, state.tasks, state.refs, state.brands, fin.plans, fin.items, fin.extras, fin.periods, fin.deliveries, fin.invoices, fin.payments, fin.metrics]);
+const snapshot = () => JSON.stringify([state.content, state.approvals, state.feedback, state.tasks, state.refs, state.brands, fin.plans, fin.items, fin.extras, fin.periods, fin.deliveries, fin.invoices, fin.payments, fin.files, fin.metrics]);
 
 // ---------- planes, periodos y facturas ----------
 const brandPlan = id => fin.plans.find(p => p.brand_id === id);
@@ -274,20 +277,23 @@ function planProgress(p, per) {
 }
 const executedValue = items => items.reduce((s, x) => s + (hasVal(x) ? num(x.allocation) * x.ratio : 0), 0);
 
+const addDays = (iso, n) => { const d = asDate(iso); d.setUTCDate(d.getUTCDate() + n); return isoUTC(d); };
+// Vencimiento: el indicado, o 5 días después del cierre del periodo.
+const dueOf = (i, per) => i.due_on || (per?.closed_at ? addDays(String(per.closed_at).slice(0, 10), 5) : null);
 function invoiceInfo(i) {
   const per = findPeriod(i.period_id), plan = fin.plans.find(p => p.id === per?.plan_id);
-  const paid = fin.payments.filter(x => x.invoice_id === i.id).reduce((s, x) => s + num(x.amount), 0);
-  const total = num(i.total_amount), left = Math.max(0, total - paid), over = Math.max(0, paid - total);
-  let label, tone;
-  if (i.status === 'cancelled') { label = 'Anulada'; tone = 'muted'; }
-  else if (i.status === 'draft') { label = 'Borrador'; tone = 'muted'; }
-  else if (total <= 0.004) { label = 'Sin importe'; tone = 'muted'; }
-  else if (over > 0.004) { label = 'Sobrepago'; tone = 'warn'; }
-  else if (left <= 0.004) { label = 'Pagada'; tone = 'ok'; }
-  else if (i.due_on && i.due_on < localISO()) { label = 'Vencida'; tone = 'bad'; }
-  else if (paid > 0) { label = 'Parcial'; tone = 'warn'; }
-  else { label = 'Pendiente'; tone = 'warn'; }
-  return { i, per, plan, paid, total, left, over, label, tone, cur: plan?.currency || 'EUR', brand: plan?.brand_id };
+  const pays = fin.payments.filter(x => x.invoice_id === i.id);
+  const paid = pays.reduce((s, x) => s + num(x.amount), 0);
+  const total = num(i.total_amount), left = Math.max(0, total - paid), over = Math.max(0, paid - total), due = dueOf(i, per);
+  let label, tone, code;
+  if (i.status === 'cancelled') { label = 'Anulada'; tone = 'muted'; code = 'cancelled'; }
+  else if (i.status === 'draft') { label = 'Borrador'; tone = 'muted'; code = 'draft'; }
+  else if (total <= 0.004) { label = 'Sin importe'; tone = 'muted'; code = 'none'; }
+  else if (left <= 0.004) { label = 'Pagado'; tone = 'ok'; code = 'paid'; }
+  else if (due && due < localISO()) { label = 'Atrasado'; tone = 'bad'; code = 'overdue'; }
+  else if (paid > 0) { label = 'Abonado'; tone = 'warn'; code = 'partial'; }
+  else { label = 'Pendiente'; tone = 'warn'; code = 'pending'; }
+  return { i, per, plan, pays, paid, total, left, over, due, label, tone, code, cur: plan?.currency || 'EUR', brand: plan?.brand_id };
 }
 const addTo = (m, c, v) => { m[c] = (m[c] || 0) + v; return m; };
 const fmtMap = m => Object.entries(m).filter(([, v]) => Math.abs(v) > 0.004).map(([c, v]) => money(v, c)).join(' · ') || money(0);
@@ -296,7 +302,7 @@ function billingTotals(infos) {
   for (const x of infos) {
     if (x.i.status !== 'issued') continue;
     addTo(billed, x.cur, x.total); addTo(paid, x.cur, x.paid); addTo(left, x.cur, x.left); if (x.over > 0.004) addTo(over, x.cur, x.over);
-    if (x.label === 'Vencida') addTo(overdue, x.cur, x.left);
+    if (x.code === 'overdue') addTo(overdue, x.cur, x.left);
   }
   return { billed, paid, left, over, overdue };
 }
@@ -307,7 +313,7 @@ function attentionItems() {
   for (const i of fin.invoices) {
     const x = invoiceInfo(i); if (!x.plan) continue;
     const bn = nameBrand(x.brand);
-    if (x.label === 'Vencida') out.push({ w: 0, tone: 'bad', title: `Factura vencida · ${bn}`, sub: `${money(x.left, x.cur)} pendientes desde ${fmtDay(i.due_on)}`, brand: x.brand, section: 'billing' });
+    if (x.code === 'overdue') out.push({ w: 0, tone: 'bad', title: `Cobro atrasado · ${bn}`, sub: `${money(x.left, x.cur)} pendientes desde el ${fmtDay(x.due)}`, brand: x.brand, section: 'billing' });
     if (i.status === 'draft') out.push({ w: 2, tone: 'warn', title: `Borrador por emitir · ${bn}`, sub: `${fmtDay(x.per?.starts_on)} – ${fmtDay(x.per?.ends_on)} · ${money(i.total_amount, x.cur)}`, brand: x.brand, section: 'billing' });
   }
   for (const per of fin.periods) {
@@ -791,7 +797,7 @@ function viewPlan(b) {
     if (!openPer) { const c = futureCycle(today, p.started_on); h += `<div class="banner warn"><div><b>No hay un periodo abierto.</b> El siguiente ciclo va del ${fmtDay(c.start)} al ${fmtDay(c.end)}.</div><button class="primary" data-act="f" data-f="create-period">Abrir periodo</button></div>`; }
     else if (openPer.ends_on < today) h += `<div class="banner bad"><div><b>El periodo terminó el ${fmtDay(openPer.ends_on)}.</b> Revisa las entregas y ciérralo para generar el borrador de factura.</div></div>`;
   }
-  h += `<div class="toolbar" style="margin-top:20px"><h3 class="section-title" style="margin:0">Periodo de trabajo</h3><div class="actions">${periods.length ? `<select class="input compact" id="period-choice" data-change="period" aria-label="Periodo">${periods.map(x => `<option value="${esc(x.id)}" ${x.id === per?.id ? 'selected' : ''}>${fmtDay(x.starts_on)} → ${fmtDay(x.ends_on)}${x.status === 'closed' ? ' · Cerrado' : ''}</option>`).join('')}</select>` : '<span class="subtle">Todavía no hay periodos</span>'}${admin ? '<button class="secondary" data-act="f" data-f="create-period">+ Abrir periodo</button>' : ''}</div></div>`;
+  h += `<div class="toolbar" style="margin-top:20px"><h3 class="section-title" style="margin:0">Periodo de trabajo</h3><div class="actions">${periods.length ? `<select class="input compact" id="period-choice" data-change="period" aria-label="Periodo">${periods.map(x => `<option value="${esc(x.id)}" ${x.id === per?.id ? 'selected' : ''}>${fmtDay(x.starts_on)} → ${fmtDay(x.ends_on)}${x.status === 'closed' ? ' · Cerrado' : ''}</option>`).join('')}</select>` : '<span class="subtle">Todavía no hay periodos</span>'}${admin && per && per.status !== 'closed' ? '<button class="secondary" data-act="f" data-f="edit-period">Editar fechas</button>' : ''}${admin ? '<button class="secondary" data-act="f" data-f="create-period">+ Abrir periodo</button>' : ''}</div></div>`;
   if (!per) return h + empty('LE STUDIO debe abrir el primer periodo para registrar avances y extras.');
   const lines = periodDeliveries(per.id), progress = planProgress(p, per), c = costSnapshot(p, per), isClosed = per.status === 'closed';
   const pct = progress.length ? progress.reduce((s, v) => s + v.ratio, 0) / progress.length * 100 : 0;
@@ -800,22 +806,23 @@ function viewPlan(b) {
   h += `<div class="grid-two"><section class="panel"><h3 class="section-title">Qué incluye tu plan</h3>${progress.length ? progress.map(x => `<div class="plan-item"><div class="plan-item-head"><b>${esc(x.title)}</b><span>${fNum(x.completed)} / ${fNum(x.target_qty)} ${esc(x.unit_label)}</span></div><div class="meter" role="progressbar" aria-valuenow="${Math.round(x.ratio * 100)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${Math.round(x.ratio * 100)}%"></i></div><div class="actions"><small class="subtle">${esc(x.category || '')}</small>${admin && !isClosed ? `<button class="muted-btn" data-act="f" data-f="log-delivery" data-item="${esc(x.id)}">+ Entrega</button><button class="muted-btn" data-act="f" data-f="edit-item" data-item="${esc(x.id)}">Editar</button>` : ''}</div></div>`).join('') : empty('Aún no se han definido los servicios incluidos.')}${admin ? '<div class="actions" style="margin-top:12px"><button class="secondary" data-act="f" data-f="new-item">+ Servicio del plan</button></div>' : ''}</section>`
     + `<section class="panel"><h3 class="section-title">Balance del periodo</h3><div class="sum-row"><span>Cuota del plan</span><b>${c.base === null ? 'Por definir' : money(c.base, cur)}</b></div><div class="sum-row"><span>Extras completados</span><b>${money(c.ext, cur)}</b></div><div class="sum-row"><span>Ajustes completados</span><b>${money(c.adjust, cur)}</b></div>${c.subtotal === null ? '' : `<div class="sum-row"><span>Impuestos (${fNum(p.tax_percent)}%)</span><b>${money(c.tax, cur)}</b></div>`}<div class="sum-row major"><span>Total estimado</span><b>${c.total === null ? 'Por definir' : money(c.total, cur)}</b></div><p class="footnote">${admin ? '* El valor ejecutado es orientativo y solo cuenta entregables con valor asignado. ' : ''}La cuota se factura completa salvo acuerdo distinto; las tareas pendientes no se descuentan automáticamente. ${isClosed ? 'Periodo cerrado: el importe definitivo es el de la factura.' : 'El importe definitivo lo fija el cierre del periodo.'}</p><div class="actions">${admin && !isClosed ? '<button class="secondary" data-act="f" data-f="new-extra">+ Extra</button><button class="secondary" data-act="f" data-f="close-period">Cerrar periodo</button>' : pill(isClosed ? 'Periodo cerrado' : 'En curso', isClosed ? 'muted' : 'info')}<button class="muted-btn" data-act="report">${ic('download', 16)} Informe</button></div></section></div>`;
   if (admin || fin.extras.some(x => x.plan_id === p.id && x.active !== false)) h += `<section class="panel" style="margin-top:16px"><div class="toolbar" style="margin-bottom:6px"><h3 class="section-title" style="margin:0">Tarifas de extras</h3>${admin ? '<button class="secondary" data-act="f" data-f="new-extra-price">+ Definir tarifa</button>' : ''}</div>${fin.extras.filter(x => x.plan_id === p.id && x.active !== false).map(x => `<div class="sum-row"><span>${esc(x.title)} · ${esc(x.unit_label)}</span><b>${money(x.unit_price, cur)} ${admin ? `<button class="muted-btn" data-act="f" data-f="edit-extra-price" data-catalog="${esc(x.id)}">Editar</button>` : ''}</b></div>`).join('') || empty('Sin tarifas predefinidas. Puedes registrar extras con precio manual.')}</section>`;
-  h += `<section class="panel" style="margin-top:16px"><h3 class="section-title">Historial de entregas y extras</h3>${lines.length ? `<div class="table-wrap"><table class="data-table stack"><thead><tr><th>Trabajo</th><th>Tipo</th><th>Estado</th><th>Cant.</th><th>Importe</th><th></th></tr></thead><tbody>${lines.map(d => `<tr><td data-label="Trabajo">${esc(d.title)}</td><td data-label="Tipo">${esc(lbl(d.kind))}</td><td data-label="Estado">${sPill(d.status)}</td><td data-label="Cant.">${fNum(d.quantity)}</td><td data-label="Importe">${d.kind === 'included' ? 'Incluido' : money(num(d.unit_price) * num(d.quantity), cur)}</td><td class="act">${admin && !isClosed ? `<button class="muted-btn" data-act="f" data-f="edit-delivery" data-delivery="${esc(d.id)}">Editar</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : empty('Todavía no hay entregas registradas.')}</section>`;
+  h += `<section class="panel" style="margin-top:16px"><h3 class="section-title">Historial de entregas y extras</h3>${lines.length ? `<div class="table-wrap"><table class="data-table stack"><thead><tr><th>Trabajo</th><th>Tipo</th><th>Estado</th><th>Cant.</th><th>Importe</th><th></th></tr></thead><tbody>${lines.map(d => `<tr><td data-label="Trabajo">${esc(d.title)}</td><td data-label="Tipo">${esc(lbl(d.kind))}</td><td data-label="Estado">${admin && !isClosed ? `<select class="input compact" data-change="delivery-status" data-id="${esc(d.id)}" aria-label="Estado del trabajo">${[['pending', 'Pendiente'], ['completed', 'Hecho'], ['cancelled', 'No se hizo']].map(([v, t]) => `<option value="${v}" ${d.status === v ? 'selected' : ''}>${t}</option>`).join('')}</select>` : sPill(d.status)}</td><td data-label="Cant.">${fNum(d.quantity)}</td><td data-label="Importe">${d.kind === 'included' ? 'Incluido' : money(num(d.unit_price) * num(d.quantity), cur)}</td><td class="act">${admin && !isClosed ? `<button class="muted-btn" data-act="f" data-f="edit-delivery" data-delivery="${esc(d.id)}">Editar</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : empty('Todavía no hay entregas registradas.')}</section>`;
   return h;
 }
 
 // ---------- FACTURACIÓN ----------
 function invoiceRows(infos, withBrand) {
   const admin = isAdmin();
-  return infos.map(x => `<tr>${withBrand ? `<td data-label="Marca">${esc(nameBrand(x.brand))}</td>` : ''}<td data-label="Periodo">${fmtDay(x.per?.starts_on)} – ${fmtDay(x.per?.ends_on)}</td><td data-label="Documento">${esc(x.i.number || 'Borrador')}</td><td data-label="Total">${money(x.total, x.cur)}</td><td data-label="Pagado">${money(x.paid, x.cur)}</td><td data-label="Pendiente">${x.i.status === 'issued' ? money(x.left, x.cur) : '—'}</td><td data-label="Vence">${x.i.due_on ? fmtDay(x.i.due_on) : '—'}</td><td data-label="Estado">${pill(x.label, x.tone)}</td><td class="act">${admin ? `<button class="secondary" data-act="f" data-f="manage-invoice" data-invoice="${esc(x.i.id)}">Gestionar</button>` : ''}</td></tr>`).join('');
+  return infos.map(x => `<tr>${withBrand ? `<td data-label="Marca">${esc(nameBrand(x.brand))}</td>` : ''}<td data-label="Periodo">${fmtDay(x.per?.starts_on)} – ${fmtDay(x.per?.ends_on)}</td><td data-label="Documento">${esc(x.i.number || 'Borrador')}${fin.files.some(f => f.invoice_id === x.i.id) ? ` <span class="subtle" title="Tiene adjuntos">${ic('download', 14)}</span>` : ''}</td><td data-label="Total">${money(x.total, x.cur)}</td><td data-label="Pagado">${money(x.paid, x.cur)}</td><td data-label="Pendiente">${x.i.status === 'issued' ? money(x.left, x.cur) : '—'}</td><td data-label="Vence">${x.due ? fmtDay(x.due) : '—'}</td><td data-label="Estado">${pill(x.label, x.tone)}</td><td class="act"><button class="secondary" data-act="notice" data-invoice="${esc(x.i.id)}">Ver cobro</button>${admin ? `<button class="muted-btn" data-act="f" data-f="manage-invoice" data-invoice="${esc(x.i.id)}">Gestionar</button>` : ''}</td></tr>`).join('');
 }
 const totalsCards = t => `<div class="cards auto">${stat(fmtMap(t.billed), 'Facturado')}${stat(fmtMap(t.paid), 'Cobrado')}${stat(fmtMap(t.left), 'Pendiente de pago', Object.keys(t.overdue).length && fmtMap(t.overdue) !== money(0) ? 'bad' : '')}</div>${fmtMap(t.over) !== money(0) ? `<p class="footnote">Hay pagos por encima del importe facturado (${esc(fmtMap(t.over))}). Revísalos.</p>` : ''}`;
 function viewBilling(b) {
   const p = brandPlan(b.id);
   let h = secHead('Facturación', 'Historial de cierres y control de pagos.', `<button class="muted-btn" data-act="export" data-id="billing">${ic('download', 16)} CSV</button>`);
   if (!p) return h + empty('No se ha definido el plan de esta marca.');
-  const infos = fin.invoices.map(invoiceInfo).filter(x => x.plan?.id === p.id);
-  return h + totalsCards(billingTotals(infos)) + `<section class="panel" style="margin-top:16px"><p class="subtle" style="font-size:13px;margin-top:0">Los importes cerrados no cambian aunque se modifique el plan. Es un control interno; no sustituye una factura fiscal emitida correctamente.</p><div class="table-wrap"><table class="data-table stack"><thead><tr><th>Periodo</th><th>Documento</th><th>Total</th><th>Pagado</th><th>Pendiente</th><th>Vence</th><th>Estado</th><th></th></tr></thead><tbody>${invoiceRows(infos, false) || '<tr><td colspan="8">Sin periodos cerrados todavía.</td></tr>'}</tbody></table></div></section>`;
+  const infos = fin.invoices.map(invoiceInfo).filter(x => x.plan?.id === p.id && (isAdmin() || x.i.status === 'issued'));
+  if (isAdmin() && !fin.cobros) h += `<div class="banner warn"><div><b>Falta un paso en Supabase.</b> Ejecuta el SQL <code>10-cobros.sql</code> para activar adjuntos y datos fiscales (guía: ACTUALIZAR-v2.9.md).</div></div>`;
+  return h + totalsCards(billingTotals(infos)) + `<section class="panel" style="margin-top:16px"><p class="subtle" style="font-size:13px;margin-top:0">Al cerrar un periodo se genera su notificación de cobro. Los importes cerrados no cambian aunque se modifique el plan. Es un documento informativo; no sustituye una factura legal.</p><div class="table-wrap"><table class="data-table stack"><thead><tr><th>Periodo</th><th>Documento</th><th>Total</th><th>Pagado</th><th>Pendiente</th><th>Vence</th><th>Estado</th><th></th></tr></thead><tbody>${invoiceRows(infos, false) || '<tr><td colspan="8">Sin periodos cerrados todavía.</td></tr>'}</tbody></table></div></section>`;
 }
 function viewFinance() {
   if (fin.error) return head('Finanzas') + finError();
@@ -929,6 +936,60 @@ async function uploadPublicImage(file, folder) {
   const r = await fetch(`${SUPABASE_URL}/storage/v1/object/brand-public/${key}`, { method: 'POST', headers: { apikey: ANON_KEY, Authorization: 'Bearer ' + state.session.access_token, 'Content-Type': file.type, 'x-upsert': 'false' }, body: file });
   if (!r.ok) { const d = await r.json().catch(() => ({})); throw Error(d.message || d.error || 'No se pudo subir la imagen. Comprueba el bucket en Supabase.'); }
   return `${SUPABASE_URL}/storage/v1/object/public/brand-public/${key}`;
+}
+async function uploadInvoiceFile(file, folder) {
+  const ext = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[file.type];
+  if (!ext) throw Error('Formato no admitido (usa PDF, PNG o JPG).');
+  await active();
+  const key = `${folder}/${crypto.randomUUID()}.${ext}`;
+  const r = await fetch(`${SUPABASE_URL}/storage/v1/object/invoice-files/${key}`, { method: 'POST', headers: { apikey: ANON_KEY, Authorization: 'Bearer ' + state.session.access_token, 'Content-Type': file.type, 'x-upsert': 'false' }, body: file });
+  if (!r.ok) { const d = await r.json().catch(() => ({})); throw Error(d.message || d.error || 'No se pudo subir el archivo. Ejecuta el SQL 10 en Supabase.'); }
+  return `${SUPABASE_URL}/storage/v1/object/public/invoice-files/${key}`;
+}
+
+// ---------- notificación de cobro (documento informativo) ----------
+const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const fmtNum = n => new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(num(n));
+function noticeHtml(info) {
+  const { i, per, plan, cur } = info; if (!plan || !per) return '';
+  const rate = num(i.exchange_rate) > 0 && plan.local_currency ? num(i.exchange_rate) : 0, loc = plan.local_currency || '';
+  const dual = v => (rate ? `<small class="n-loc">${esc(loc)} ${fmtNum(v * rate)}</small>` : '');
+  const [yy, mm] = per.starts_on.split('-').map(Number), month = MONTHS[mm - 1], ref = `${month} ${yy}`;
+  const brand = nameBrand(info.brand), client = plan.billing_name || brand;
+  const deliveries = periodDeliveries(per.id).filter(d => d.kind !== 'included' && d.status === 'completed');
+  const lines = [{ t: plan.title || 'Plan mensual', s: `Ciclo ${fmtDay(per.starts_on)} – ${fmtDay(per.ends_on)}`, v: num(plan.base_fee) }, ...deliveries.map(d => ({ t: d.title, s: d.notes || lbl(d.kind), v: num(d.unit_price) * num(d.quantity) }))];
+  // El plan puede haber cambiado desde el cierre: la cuota real sale del subtotal guardado.
+  lines[0].v = num(i.subtotal) - deliveries.reduce((x, d) => x + num(d.unit_price) * num(d.quantity), 0);
+  const files = fin.files.filter(f => f.invoice_id === i.id), tax = num(i.tax_amount);
+  const lastPay = info.pays[0];
+  const note = i.pay_note || (info.code === 'paid' ? `Recibimos ${money(info.paid, cur)}${lastPay ? ' el ' + fmtDay(lastPay.paid_on) : ''}. ¡Gracias!` : info.code === 'partial' ? `Recibimos ${money(info.paid, cur)}. Falta ${money(info.left, cur)}.` : info.code === 'overdue' ? `Pago atrasado desde el ${fmtDay(info.due)}.${plan.payment_methods ? ' Medios de pago: ' + plan.payment_methods : ''}` : plan.payment_methods ? `Medios de pago: ${plan.payment_methods}` : `Vence el ${fmtDay(info.due)}`);
+  const tcls = { ok: 'ok', bad: 'bad', warn: 'warn', muted: '' }[info.tone] || '';
+  return `<article class="notice" id="notice-sheet"><header class="n-top"><div class="n-logo">LE<br>STUDIO.</div><span class="n-chip">Notificación de cobro</span></header>
+<p class="n-kicker">${esc(brand)} · Resumen de servicios</p><h1 class="n-title">Servicios de <b>${esc(month)}</b></h1>
+<div class="n-meta"><div><span>Cliente</span><b>${esc(client)}</b></div>${plan.tax_id ? `<div><span>RIF / NIF</span><b>${esc(plan.tax_id)}</b></div>` : ''}<div><span>Emitido</span><b>${fmtDay(i.issued_on || String(i.created_at).slice(0, 10))}</b></div><div><span>Referente a</span><b>${esc(ref)}</b></div></div>
+${plan.billing_address ? `<p class="n-addr">${esc(plan.billing_address)}</p>` : ''}
+<div class="n-lines">${lines.map((l, k) => `<div class="n-line"><span class="n-num">${k + 1}</span><div class="n-desc"><b>${esc(l.t)}</b><small>${esc(l.s)}</small></div><div class="n-amt"><b>${money(l.v, cur)}</b>${dual(l.v)}</div></div>`).join('')}</div>
+${tax > 0.004 ? `<div class="n-sum"><div><span>Subtotal</span><div><b>${money(i.subtotal, cur)}</b>${dual(num(i.subtotal))}</div></div><div><span>Impuestos ${fNum(plan.tax_percent)}%</span><div><b>${money(tax, cur)}</b>${dual(tax)}</div></div></div>` : ''}
+<div class="n-total"><span>Total a pagar</span><div><b>${money(i.total_amount, cur)}</b>${dual(num(i.total_amount))}</div></div>
+<div class="n-status"><span class="n-pill ${tcls}">${esc(info.label)}</span><p>${esc(note)}</p></div>
+${rate ? `<p class="n-foot-note">Equivalente en ${esc(loc)} calculado a la tasa indicada (${fmtNum(rate)} ${esc(loc)}/${esc(cur)}).</p>` : ''}
+<footer class="n-foot"><span>LE STUDIO.</span><span>${files.length ? (files.length > 1 ? 'Facturas adjuntas' : 'Factura adjunta') : esc(brand)}</span><span>Documento informativo · No es factura legal</span></footer></article>`;
+}
+function openNotice(invoiceId) {
+  const i = fin.invoices.find(x => x.id === invoiceId); if (!i) return;
+  const info = invoiceInfo(i), files = fin.files.filter(f => f.invoice_id === i.id);
+  openModal({
+    title: 'Notificación de cobro', eyebrow: `${nameBrand(info.brand)} · ${fmtDay(info.per?.starts_on)} – ${fmtDay(info.per?.ends_on)}`, cls: 'wide notice-modal',
+    body: noticeHtml(info) + (files.length ? `<div class="n-files"><b>Adjuntos</b>${files.map(f => `<a class="secondary" href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener">${ic('download', 14)} ${esc(f.name)}</a>`).join('')}</div>` : '')
+      + `<div class="modal-actions"><span class="grow"></span>${isAdmin() ? `<button class="muted-btn" data-act="f" data-f="manage-invoice" data-invoice="${esc(i.id)}">Gestionar cobro</button>` : ''}<button class="muted-btn" data-act="close-modal">Cerrar</button><button class="primary" data-act="print-notice" data-invoice="${esc(i.id)}">${ic('download', 16)} Imprimir / PDF</button></div>`
+  });
+}
+function printNotice(invoiceId) {
+  const i = fin.invoices.find(x => x.id === invoiceId); if (!i) return;
+  const info = invoiceInfo(i), w = window.open('', '_blank');
+  if (!w) { message('Permite las ventanas emergentes para imprimir el cobro.', 'bad'); return; }
+  w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Cobro · ${esc(nameBrand(info.brand))} · ${esc(info.i.number || '')}</title><link rel="stylesheet" href="${new URL('/notice.css?v=' + VERSION, location.href).href}"></head><body class="notice-page">${noticeHtml(info)}</body></html>`);
+  w.document.close(); setTimeout(() => { w.focus(); w.print(); }, 600);
 }
 async function saveEntity(table, id, vals) {
   const rows = id ? await write(table, 'PATCH', vals, eq('id', id)) : await write(table, 'POST', vals);
@@ -1049,9 +1110,11 @@ const F = {
   'config-plan': ({ b, plan }) => openModal({
     title: 'Configurar plan de ' + b.name,
     body: fld('title', 'Nombre del plan', plan?.title || 'Plan mensual', 'text', { req: 1 }) + fld('started_on', 'Fecha de inicio', plan?.started_on || localISO(), 'date', { req: 1 }) + sel('currency', 'Moneda', [['EUR', 'EUR (€)'], ['USD', 'USD ($)']], plan?.currency || 'EUR')
-      + fld('base_fee', 'Cuota por ciclo (vacío si no está acordada)', plan?.base_fee ?? '', 'number', { min: 0 }) + fld('tax_percent', 'Impuestos (%) · según factura real', plan?.tax_percent ?? 0, 'number', { min: 0 }) + fld('notes', 'Condiciones y notas (visibles para el cliente)', plan?.notes || '', 'text', { full: 1 }),
+      + fld('base_fee', 'Cuota por ciclo (vacío si no está acordada)', plan?.base_fee ?? '', 'number', { min: 0 }) + fld('tax_percent', 'Impuestos (%) · según factura real', plan?.tax_percent ?? 0, 'number', { min: 0 }) + fld('notes', 'Condiciones y notas (visibles para el cliente)', plan?.notes || '', 'text', { full: 1 })
+      + (fin.cobros ? `<div class="full-col sep"></div><p class="subtle full-col" style="margin:0">Datos para la notificación de cobro (opcionales)</p>` + fld('billing_name', 'Nombre o razón social del cliente', plan?.billing_name || '', 'text', { full: 1 }) + fld('tax_id', 'RIF / NIF', plan?.tax_id || '') + fld('local_currency', 'Moneda local para equivalente (ej. Bs)', plan?.local_currency || '') + fld('billing_address', 'Dirección fiscal', plan?.billing_address || '', 'text', { full: 1 }) + fld('payment_methods', 'Medios de pago (se muestran en el cobro)', plan?.payment_methods || '', 'text', { full: 1 }) : ''),
     onSubmit: async fd => {
       const v = Object.fromEntries(fd), body = { title: v.title, started_on: v.started_on, currency: v.currency, base_fee: finVal(v.base_fee), tax_percent: num(v.tax_percent), notes: v.notes };
+      if (fin.cobros) Object.assign(body, { billing_name: v.billing_name.trim() || null, tax_id: v.tax_id.trim() || null, local_currency: v.local_currency.trim() || null, billing_address: v.billing_address.trim() || null, payment_methods: v.payment_methods.trim() || null });
       if (body.base_fee !== null && body.base_fee < 0) throw Error('La cuota no puede ser negativa.');
       if (plan?.id) await write('service_plans', 'PATCH', body, eq('id', plan.id)); else await write('service_plans', 'POST', { ...body, brand_id: b.id, organization_id: b.organization_id || state.org });
     }
@@ -1068,6 +1131,17 @@ const F = {
       }
     });
   },
+  'edit-period': ({ plan, per }) => openModal({
+    title: 'Editar fechas del periodo', eyebrow: `${fmtDay(per.starts_on)} → ${fmtDay(per.ends_on)}`,
+    body: fld('starts_on', 'Inicio del periodo', per.starts_on, 'date', { req: 1 }) + fld('ends_on', 'Fecha final', per.ends_on, 'date', { req: 1 }),
+    extra: `<button type="button" class="muted-btn danger" data-act="delete-period" data-id="${esc(per.id)}">Eliminar periodo</button>`,
+    onSubmit: async fd => {
+      const v = Object.fromEntries(fd); if (v.ends_on < v.starts_on) throw Error('La fecha final debe ser posterior a la inicial.');
+      const clash = fin.periods.find(x => x.id !== per.id && x.plan_id === plan.id && x.starts_on <= v.ends_on && x.ends_on >= v.starts_on);
+      if (clash) throw Error(`Se solapa con el periodo ${fmtDay(clash.starts_on)} → ${fmtDay(clash.ends_on)}.`);
+      await write('plan_periods', 'PATCH', { starts_on: v.starts_on, ends_on: v.ends_on }, eq('id', per.id));
+    }
+  }),
   'new-item': ctx => F['edit-item'](ctx, true),
   'edit-item': ({ plan }, isNew, el) => {
     const id = isNew ? null : el?.dataset.item, x = fin.items.find(y => y.id === id) || {};
@@ -1124,28 +1198,43 @@ const F = {
   'close-period': async ({ plan, per }) => {
     if (plan.base_fee === null) { message('Define la cuota del plan antes de cerrar el periodo.', 'bad'); return; }
     const c = costSnapshot(plan, per);
-    if (!(await confirmBox(`Periodo ${fmtDay(per.starts_on)} → ${fmtDay(per.ends_on)}\nTotal estimado: ${money(c.total, plan.currency)}\n\nSe creará el borrador de facturación (el importe definitivo lo calcula el servidor) y los trabajos quedarán bloqueados.`, { title: '¿Cerrar el periodo?', ok: 'Cerrar periodo' }))) return;
+    if (!(await confirmBox(`Periodo ${fmtDay(per.starts_on)} → ${fmtDay(per.ends_on)}\nTotal estimado: ${money(c.total, plan.currency)}\n\nSe generará la notificación de cobro (el importe definitivo lo calcula el servidor), vencerá a los 5 días y los trabajos quedarán bloqueados.`, { title: '¿Cerrar el periodo?', ok: 'Cerrar periodo' }))) return;
     await rpc('close_plan_period', { p_period: per.id });
     await hydrate(); state.page = 'workspace'; state.section = 'billing'; render();
-    const inv = linkedInvoice(per.id);
-    message(inv && Math.abs(num(inv.total_amount) - num(c.total)) > 0.005 ? `Periodo cerrado. El servidor calculó ${money(inv.total_amount, plan.currency)} (estimado ${money(c.total, plan.currency)}). Revísalo.` : 'Periodo cerrado. Borrador de facturación creado.', inv && Math.abs(num(inv.total_amount) - num(c.total)) > 0.005 ? 'bad' : '');
+    const inv = linkedInvoice(per.id), diff = inv && Math.abs(num(inv.total_amount) - num(c.total)) > 0.005;
+    if (inv) openNotice(inv.id);
+    message(diff ? `Periodo cerrado. El servidor calculó ${money(inv.total_amount, plan.currency)} (estimado ${money(c.total, plan.currency)}). Revísalo.` : 'Periodo cerrado. Cobro generado.', diff ? 'bad' : '');
   },
   'manage-invoice': (_c, _n, el) => {
     const invoice = fin.invoices.find(x => x.id === el?.dataset.invoice); if (!invoice) return;
-    const info = invoiceInfo(invoice), pays = fin.payments.filter(p => p.invoice_id === invoice.id);
+    const info = invoiceInfo(invoice), cur = info.cur, files = fin.files.filter(f => f.invoice_id === invoice.id);
     openModal({
-      title: 'Control de facturación', eyebrow: `${nameBrand(info.brand)} · ${fmtDay(info.per?.starts_on)} – ${fmtDay(info.per?.ends_on)}`,
-      body: `<p class="subtle full-col" style="margin:0">Total ${money(info.total, info.cur)} · Pagado ${money(info.paid, info.cur)} · ${pill(info.label, info.tone)}</p>` + fld('number', 'Nº de factura', invoice.number || '') + sel('status', 'Estado de emisión', [['draft', 'Borrador'], ['issued', 'Emitida'], ['cancelled', 'Anulada']], invoice.status)
-        + fld('issued_on', 'Fecha de emisión', invoice.issued_on || localISO(), 'date') + fld('due_on', 'Vencimiento', invoice.due_on || '', 'date')
-        + `<div class="full-col sep"></div>` + fld('payment', 'Registrar nuevo pago (opcional)', '', 'number', { min: 0 }) + fld('paid_on', 'Fecha del pago', localISO(), 'date') + fld('method', 'Medio de pago', 'Transferencia', 'text', { full: 1 })
-        + (pays.length ? `<div class="full-col"><b style="font-size:12px">Pagos registrados</b>${pays.map(p => `<div class="sum-row"><span>${fmtDay(p.paid_on)} · ${esc(p.method || '')}</span><b>${money(p.amount, info.cur)}</b></div>`).join('')}</div>` : ''),
+      title: 'Cobro del periodo', eyebrow: `${nameBrand(info.brand)} · ${fmtDay(info.per?.starts_on)} – ${fmtDay(info.per?.ends_on)}`,
+      body: `<p class="subtle full-col" style="margin:0">Total ${money(info.total, cur)} · Recibido ${money(info.paid, cur)} · Falta ${money(info.left, cur)} · ${pill(info.label, info.tone)}</p>`
+        + sel('pay_status', 'Estado del cobro', [['pending', 'Pendiente'], ['partial', 'Abonado (pago parcial)'], ['paid', 'Pagado']], info.code === 'paid' ? 'paid' : info.paid > 0 ? 'partial' : 'pending', { full: 1 })
+        + fld('payment', 'Importe recibido ahora (vacío = lo que falte, si lo marcas Pagado)', '', 'number', { min: 0 }) + fld('paid_on', 'Fecha del pago', localISO(), 'date') + fld('method', 'Medio de pago', 'Transferencia', 'text', { full: 1 })
+        + fld('pay_note', 'Nota visible en el cobro (ej. «Recibimos 540 € el 11 de noviembre»)', invoice.pay_note || '', 'text', { full: 1 })
+        + (info.pays.length ? `<div class="full-col"><b style="font-size:12px">Pagos registrados</b>${info.pays.map(p => `<div class="sum-row"><span>${fmtDay(p.paid_on)} · ${esc(p.method || '')}</span><b>${money(p.amount, cur)} <button type="button" class="muted-btn danger" data-act="delete-payment" data-id="${esc(p.id)}">Quitar</button></b></div>`).join('')}</div>` : '')
+        + `<div class="full-col sep"></div>` + fld('due_on', 'Vence (por defecto 5 días tras el cierre)', info.due || '', 'date') + fld('exchange_rate', fin.cobros ? `Tasa de cambio ${info.plan?.local_currency ? '(' + info.plan.local_currency + ' por ' + cur + ')' : '(opcional)'}` : 'Tasa de cambio', invoice.exchange_rate ?? '', 'number', { min: 0 })
+        + fld('number', 'Referencia del documento', invoice.number || '') + sel('status', 'Estado del documento', [['issued', 'Emitido'], ['draft', 'Borrador'], ['cancelled', 'Anulado']], invoice.status)
+        + (fin.cobros ? `<div class="full-col sep"></div><b class="full-col" style="font-size:12px">Archivos adjuntos (visibles para el cliente)</b>${files.map(f => `<div class="sum-row full-col"><a href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener">${esc(f.name)}</a><button type="button" class="muted-btn danger" data-act="delete-file" data-id="${esc(f.id)}">Quitar</button></div>`).join('')}` + `<label class="label full-col">Añadir factura o archivo (PDF, PNG, JPG · máx. 10 MB)<input name="attach" type="file" accept="application/pdf,image/png,image/jpeg,image/webp" class="input"></label>` + fld('attach_name', 'Nombre del archivo (ej. Factura dominios)', '', 'text', { full: 1 }) : ''),
       onSubmit: async fd => {
-        const v = Object.fromEntries(fd), pay = num(v.payment);
-        if (v.status === 'issued' && !v.number.trim()) throw Error('Indica el número de factura para marcarla como emitida.');
-        if (pay > 0 && v.status !== 'issued') throw Error('Marca la factura como emitida antes de registrar pagos.');
-        if (pay > 0 && pay > info.left + 0.005) throw Error(`El pago (${money(pay, info.cur)}) supera lo pendiente (${money(info.left, info.cur)}).`);
-        await write('plan_invoices', 'PATCH', { number: v.number.trim() || null, status: v.status, issued_on: v.issued_on || null, due_on: v.due_on || null }, eq('id', invoice.id));
-        if (pay > 0) await write('plan_payments', 'POST', { invoice_id: invoice.id, amount: pay, paid_on: v.paid_on, method: v.method });
+        const v = Object.fromEntries(fd), st = v.pay_status, typed = v.payment === '' ? null : num(v.payment);
+        let pay = typed;
+        if (st === 'paid') { if (pay === null) pay = info.left; }
+        else if (st === 'partial') { if (!pay) throw Error('Para «Abonado» indica el importe recibido.'); }
+        else pay = null;
+        if (pay !== null && pay <= 0 && st !== 'paid') throw Error('El importe recibido debe ser mayor que cero.');
+        if (st === 'partial' && pay >= info.left - 0.005) throw Error('El abono cubre todo lo pendiente: márcalo como Pagado.');
+        if (v.status !== 'issued' && pay) throw Error('Marca el documento como emitido antes de registrar pagos.');
+        const file = fd.get('attach'), hasFile = file && file.size;
+        if (hasFile && file.size > 10 * 1024 * 1024) throw Error('El archivo debe pesar menos de 10 MB.');
+        const body = { number: v.number.trim() || null, status: v.status, due_on: v.due_on || null, pay_note: v.pay_note.trim() || null };
+        if (fin.cobros) body.exchange_rate = v.exchange_rate === '' ? null : num(v.exchange_rate);
+        const fileUrl = hasFile ? await uploadInvoiceFile(file, invoice.id) : null;
+        await write('plan_invoices', 'PATCH', body, eq('id', invoice.id));
+        if (pay && pay > 0) await write('plan_payments', 'POST', { invoice_id: invoice.id, amount: pay, paid_on: v.paid_on, method: v.method });
+        if (fileUrl) await write('plan_invoice_files', 'POST', { invoice_id: invoice.id, name: v.attach_name.trim() || file.name, url: fileUrl });
       }
     });
   },
@@ -1266,6 +1355,11 @@ const ACTIONS = {
   },
   'delete-ref': async el => { if (await deleteRow('content_references', el.dataset.id, 'Esta acción no se puede deshacer.', '¿Eliminar la referencia?')) { await refreshData(); message('Referencia eliminada.'); } },
   'delete-delivery': async el => { if (await deleteRow('plan_deliveries', el.dataset.id, 'Se quitará este trabajo del periodo.', '¿Eliminar el trabajo?')) { closeModal(); await refreshData(); message('Trabajo eliminado.'); } },
+  'delete-period': async el => { if (await deleteRow('plan_periods', el.dataset.id, 'Se eliminará el periodo y sus trabajos registrados. No se puede deshacer.', '¿Eliminar el periodo?')) { state.selPeriod = null; closeModal(); await refreshData(); message('Periodo eliminado.'); } },
+  'delete-payment': async el => { if (await deleteRow('plan_payments', el.dataset.id, 'Se quitará este pago del cobro.', '¿Quitar el pago?')) { closeModal(); await refreshData(); message('Pago eliminado.'); } },
+  'delete-file': async el => { if (await deleteRow('plan_invoice_files', el.dataset.id, 'Se quitará el adjunto del cobro.', '¿Quitar el archivo?')) { closeModal(); await refreshData(); message('Archivo quitado.'); } },
+  notice: el => openNotice(el.dataset.invoice),
+  'print-notice': el => printNotice(el.dataset.invoice),
   'delete-metric': async el => { if (await deleteRow('brand_metrics', el.dataset.id, 'Se borrará esta medición del historial.', '¿Eliminar la medición?')) { closeModal(); await refreshData(); message('Medición eliminada.'); } },
   f: async el => {
     if (!isAdmin()) { message('Acceso de solo lectura para clientes.'); return; }
@@ -1294,7 +1388,8 @@ const ACTIONS = {
 const CHANGES = {
   'content-status': async (el) => { await write('content_items', 'PATCH', { status: el.value }, eq('id', el.dataset.id)); await refreshData(); message('Estado actualizado.'); },
   'task-status': async (el) => { await write('tasks', 'PATCH', { status: el.value }, eq('id', el.dataset.id)); await refreshData(); message('Tarea actualizada.'); },
-  period: el => { state.selPeriod = el.value; render({ keepScroll: true }); }
+  period: el => { state.selPeriod = el.value; render({ keepScroll: true }); },
+  'delivery-status': async el => { if (!isAdmin()) return; await write('plan_deliveries', 'PATCH', { status: el.value, completed_at: el.value === 'completed' ? new Date().toISOString() : null }, eq('id', el.dataset.id)); await refreshData(); message('Trabajo actualizado.'); }
 };
 
 // ============================================================================
