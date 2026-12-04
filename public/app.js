@@ -2,7 +2,7 @@
 // LE STUDIO · Social OS  v2.7.0
 // Un solo fichero, sin dependencias. Supabase (Auth + PostgREST + Storage).
 // ============================================================================
-const VERSION = '3.0.1';
+const VERSION = '3.0.2';
 const SUPABASE_URL = 'https://ficuzbnlhyceatnjrnaj.supabase.co';
 const ANON_KEY = 'sb_publishable_Y0xXglHtvsFTqXEBBpx3fg_qHZipxip';
 const SKEY = 'ls-social-session-v25';
@@ -70,7 +70,7 @@ const ic = (n, size = 22) => `<svg viewBox="0 0 24 24" width="${size}" height="$
 // ---------- estado ----------
 const state = {
   session: null, orgs: [], members: [], clients: [], brands: [], refs: [], content: [], tasks: [], approvals: [], feedback: [],
-  calView: 'month', calHidden: new Set(), tf: { sort: 'priority', client: 'all', brand: 'all', status: 'open' }, ff: { from: '', to: '', client: 'all', brand: 'all', status: 'all', usdEur: (() => { try { return localStorage.getItem('ls-usd-eur') || ''; } catch { return ''; } })() }, notes: [], v3: false, org: null, page: 'home', section: 'overview', brand: 'all', month: new Date(), contentView: 'board',
+  calView: 'month', calHidden: new Set(), tf: { sort: 'priority', client: 'all', brand: 'all', status: 'open' }, ff: { from: '', to: '', client: 'all', brand: 'all', status: 'all', bcv: (() => { try { return localStorage.getItem('ls-bcv') || ''; } catch { return ''; } })() }, notes: [], v3: false, org: null, page: 'home', section: 'overview', brand: 'all', month: new Date(), contentView: 'board',
   selPeriod: null, metricPlatform: 'instagram', activity: null, activityError: null
 };
 const fin = { plans: [], items: [], extras: [], periods: [], deliveries: [], invoices: [], payments: [], files: [], charges: [], cfiles: [], cobros: false, metrics: [], valuesTable: false, error: null };
@@ -348,11 +348,11 @@ function ledgerRows(admin = isAdmin()) {
   for (const i of fin.invoices) {
     const x = invoiceInfo(i); if (!x.plan || i.status === 'cancelled' || (i.status === 'draft' && !admin)) continue;
     const [yy, mm] = (x.per?.starts_on || '').split('-').map(Number);
-    rows.push({ id: i.id, kind: 'plan', date: i.issued_on || x.per?.ends_on || String(i.created_at).slice(0, 10), brand: x.brand, title: mm ? `Servicios de ${MONTHS[mm - 1]} ${yy}` : 'Servicios', sub: `${fmtDay(x.per?.starts_on)} – ${fmtDay(x.per?.ends_on)}`, ...pickInfo(x), issued: i.status === 'issued', files: fin.files.some(f => f.invoice_id === i.id), manage: `data-act="f" data-f="manage-invoice" data-invoice="${esc(i.id)}"` });
+    rows.push({ id: i.id, kind: 'plan', date: i.issued_on || x.per?.ends_on || String(i.created_at).slice(0, 10), brand: x.brand, title: mm ? `Servicios de ${MONTHS[mm - 1]} ${yy}` : 'Servicios', sub: `${fmtDay(x.per?.starts_on)} – ${fmtDay(x.per?.ends_on)}`, ...pickInfo(x), rate: num(i.exchange_rate) > 0 && x.plan?.local_currency ? num(i.exchange_rate) : 0, loc: x.plan?.local_currency || '', issued: i.status === 'issued', files: fin.files.some(f => f.invoice_id === i.id), manage: `data-act="f" data-f="manage-invoice" data-invoice="${esc(i.id)}"` });
   }
   for (const c of fin.charges) {
     const x = chargeInfo(c); if (x.code === 'cancelled') continue;
-    rows.push({ id: c.id, kind: 'project', date: c.issued_on, brand: c.brand_id, title: c.title, sub: c.notes || 'Proyecto', ...pickInfo(x), issued: true, files: fin.cfiles.some(f => f.charge_id === c.id), manage: `data-act="f" data-f="edit-charge" data-charge="${esc(c.id)}"` });
+    rows.push({ id: c.id, kind: 'project', date: c.issued_on, brand: c.brand_id, title: c.title, sub: c.notes || 'Proyecto', ...pickInfo(x), rate: num(c.exchange_rate) > 0 && brandById(c.brand_id)?.local_currency ? num(c.exchange_rate) : 0, loc: brandById(c.brand_id)?.local_currency || '', issued: true, files: fin.cfiles.some(f => f.charge_id === c.id), manage: `data-act="f" data-f="edit-charge" data-charge="${esc(c.id)}"` });
   }
   return rows.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 }
@@ -1002,16 +1002,20 @@ function viewBilling(b) {
   if (isAdmin() && !fin.cobros) h += `<div class="banner warn"><div><b>Falta un paso en Supabase.</b> Ejecuta el SQL <code>10-cobros.sql</code> para activar adjuntos y datos fiscales (guía: ACTUALIZAR-v2.9.md).</div></div>`;
   return h + totalsCards(billingTotals(infos)) + `<section class="panel" style="margin-top:16px"><p class="subtle" style="font-size:13px;margin-top:0">Al cerrar un periodo se genera su notificación de cobro. Los importes cerrados no cambian aunque se modifique el plan. Es un documento informativo; no sustituye una factura legal.</p><div class="table-wrap"><table class="data-table stack"><thead><tr><th>Periodo</th><th>Documento</th><th>Total</th><th>Pagado</th><th>Pendiente</th><th>Vence</th><th>Estado</th><th></th></tr></thead><tbody>${invoiceRows(infos, false) || '<tr><td colspan="8">Sin periodos cerrados todavía.</td></tr>'}</tbody></table></div></section>`;
 }
-function financeCards(t) {
-  const rate = num(state.ff.usdEur), nz = m => Object.entries(m).filter(([, v]) => Math.abs(v) > 0.004);
-  const card = (m, label, tone = '') => {
-    const parts = nz(m), mixed = parts.length > 1;
-    if (!parts.length) return `<div class="card stat"><strong>${money(0)}</strong><span>${esc(label)}</span></div>`;
-    if (mixed && rate > 0) { const tot = (m.EUR || 0) + (m.USD || 0) * rate; return `<div class="card stat ${tone}"><strong>${money(tot, 'EUR')}</strong><span>${esc(label)}</span><small class="subtle">${esc(parts.map(([k, v]) => money(v, k)).join(' + '))} · 1 US$ = ${fNum(rate)} €</small></div>`; }
-    return `<div class="card stat ${tone}"><strong class="${mixed ? 'stack' : ''}">${parts.map(([k, v]) => `<span>${esc(money(v, k))}</span>`).join('')}</strong><span>${esc(label)}</span></div>`;
+function financeCards(rows) {
+  const bcv = num(state.ff.bcv), B = { EUR: { b: 0, p: 0, l: 0, o: 0 }, USD: { b: 0, p: 0, l: 0, o: 0 }, VES: { b: 0, p: 0, l: 0, o: 0, loc: 'Bs' } };
+  for (const r of rows) {
+    if (!r.issued) continue;
+    const k = r.rate > 0 ? 'VES' : r.cur === 'USD' ? 'USD' : 'EUR', f = k === 'VES' ? r.rate : 1, g = B[k];
+    if (k === 'VES') g.loc = r.loc || g.loc;
+    g.b += r.total * f; g.p += Math.min(r.paid, r.total) * f; g.l += r.left * f; if (r.code === 'overdue') g.o += r.left * f;
+  }
+  const fmtV = (k, v) => (k === 'VES' ? `${B.VES.loc} ${fmtNum(v)}` : money(v, k)), usd = v => (bcv > 0 ? `<small class="cur-eq">≈ ${esc(money(v / bcv, 'USD'))}</small>` : '');
+  const grp = (k, title, flag) => {
+    const g = B[k], row = (label, v, tone = '') => `<div class="cur-row ${tone}"><span>${label}</span><b>${esc(fmtV(k, v))}${k === 'VES' ? usd(v) : ''}</b></div>`;
+    return `<section class="cur-card"><h4><span class="cur-flag">${flag}</span>${title}</h4>${row('Facturado', g.b)}${row('Cobrado', g.p)}${row('Pendiente', g.l, g.o > 0.004 ? 'bad' : '')}${k === 'VES' && !bcv ? '<p class="footnote" style="margin:6px 0 0">Escribe la tasa BCV arriba para ver el equivalente en $.</p>' : ''}</section>`;
   };
-  const late = nz(t.overdue).length ? 'bad' : '';
-  return `<div class="cards auto">${card(t.billed, 'Facturado')}${card(t.paid, 'Cobrado')}${card(t.left, 'Pendiente de pago', late)}</div>`;
+  return `<div class="cur-grid">${grp('EUR', 'Euros', '€')}${grp('USD', 'Dólares', '$')}${grp('VES', 'Bolívares', 'Bs')}</div>`;
 }
 const monthName = key => { const [y, m] = key.split('-').map(Number); const n = MONTHS[m - 1]; return `${n[0].toUpperCase()}${n.slice(1)} ${y}`; };
 function financeRows() {
@@ -1038,8 +1042,8 @@ function viewFinance() {
   const att = attentionItems().filter(a => ['billing', 'plan', 'charges'].includes(a.section));
   const rng = (id, label) => `<button class="chip-btn" data-act="ff-range" data-id="${id}">${label}</button>`;
   return head('Finanzas', 'Toda tu facturación en un sitio, mes a mes.', `<button class="muted-btn" data-act="export" data-id="finance">${ic('download', 16)} CSV</button><button class="primary" data-act="pick-project">+ Cobro de proyecto</button>`)
-    + `<div class="task-filters"><div class="chips-row">${rng('month', 'Este mes')}${rng('last', 'Mes pasado')}${rng('year', 'Este año')}${rng('all', 'Todo')}</div><div class="filter-row"><label class="label">Desde<input class="input compact" type="date" value="${esc(ff.from)}" data-change="ff" data-k="from"></label><label class="label">Hasta<input class="input compact" type="date" value="${esc(ff.to)}" data-change="ff" data-k="to"></label><label class="label">Cliente<select class="input compact" data-change="ff" data-k="client"><option value="all">Todos</option>${state.clients.map(c => `<option value="${esc(c.id)}" ${ff.client === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label><label class="label">Marca / proyecto<select class="input compact" data-change="ff" data-k="brand"><option value="all">Todos</option>${clientBrands.map(b => `<option value="${esc(b.id)}" ${ff.brand === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>${new Set(rows.filter(r => r.issued).map(r => r.cur)).size > 1 ? `<label class="label">Tasa 1 US$ en € (para sumar)<input class="input compact" type="number" step="0.0001" min="0" inputmode="decimal" placeholder="ej. 0.92" value="${esc(ff.usdEur)}" data-change="ff" data-k="usdEur"></label>` : ''}<label class="label">Estado<select class="input compact" data-change="ff" data-k="status">${[['all', 'Todos'], ['open', 'Por cobrar'], ['overdue', 'Atrasados'], ['paid', 'Pagados']].map(([v, l]) => `<option value="${v}" ${ff.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div></div>`
-    + financeCards(t)
+    + `<div class="task-filters"><div class="chips-row">${rng('month', 'Este mes')}${rng('last', 'Mes pasado')}${rng('year', 'Este año')}${rng('all', 'Todo')}</div><div class="filter-row"><label class="label">Desde<input class="input compact" type="date" value="${esc(ff.from)}" data-change="ff" data-k="from"></label><label class="label">Hasta<input class="input compact" type="date" value="${esc(ff.to)}" data-change="ff" data-k="to"></label><label class="label">Cliente<select class="input compact" data-change="ff" data-k="client"><option value="all">Todos</option>${state.clients.map(c => `<option value="${esc(c.id)}" ${ff.client === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label><label class="label">Marca / proyecto<select class="input compact" data-change="ff" data-k="brand"><option value="all">Todos</option>${clientBrands.map(b => `<option value="${esc(b.id)}" ${ff.brand === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>${rows.some(r => r.rate > 0) ? `<label class="label">Tasa BCV (Bs por 1 US$)<input class="input compact" type="number" step="0.0001" min="0" inputmode="decimal" placeholder="ej. 40,50" value="${esc(ff.bcv)}" data-change="ff" data-k="bcv"></label>` : ''}<label class="label">Estado<select class="input compact" data-change="ff" data-k="status">${[['all', 'Todos'], ['open', 'Por cobrar'], ['overdue', 'Atrasados'], ['paid', 'Pagados']].map(([v, l]) => `<option value="${v}" ${ff.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div></div>`
+    + financeCards(rows)
     + (att.length && ff.status === 'all' && !ff.from && !ff.to && ff.client === 'all' && ff.brand === 'all' ? `<section class="panel" style="margin-top:16px"><h3 class="section-title">Pendiente de hacer</h3><div class="list">${att.map(a => rowBtn(`data-act="focus" data-brand="${esc(a.brand)}" data-section="${a.section}"`, `<span class="dot ${a.tone}"></span><span class="grow"><b>${esc(a.title)}</b><small>${esc(a.sub)}</small></span>`)).join('')}</div></section>` : '')
     + monthChart(groups)
     + (keys.length ? keys.map(k => { const mt = ledgerTotals(groups[k]); return `<section class="month-block"><div class="month-head"><h3>${esc(monthName(k))}</h3><span class="subtle">Facturado <b>${esc(fmtMap(mt.billed))}</b> · Cobrado <b>${esc(fmtMap(mt.paid))}</b>${fmtMap(mt.left) !== money(0) ? ` · Pendiente <b>${esc(fmtMap(mt.left))}</b>` : ''}</span></div><div class="ledger">${groups[k].map(r => ledgerRow(r, true)).join('')}</div></section>`; }).join('') : `<div style="margin-top:16px">${empty('No hay cobros con estos filtros.')}</div>`);
@@ -1677,7 +1681,7 @@ const CHANGES = {
   'content-status': async (el) => { await write('content_items', 'PATCH', { status: el.value }, eq('id', el.dataset.id)); await refreshData(); message('Estado actualizado.'); },
   'task-status': async (el) => { await write('tasks', 'PATCH', { status: el.value }, eq('id', el.dataset.id)); await refreshData(); message('Tarea actualizada.'); },
   period: el => { state.selPeriod = el.value; render({ keepScroll: true }); },
-  ff: el => { state.ff[el.dataset.k] = el.value; if (el.dataset.k === 'usdEur') { try { localStorage.setItem('ls-usd-eur', el.value); } catch { /* sin almacenamiento */ } } if (el.dataset.k === 'client') state.ff.brand = 'all'; render({ keepScroll: true }); },
+  ff: el => { state.ff[el.dataset.k] = el.value; if (el.dataset.k === 'bcv') { try { localStorage.setItem('ls-bcv', el.value); } catch { /* sin almacenamiento */ } } if (el.dataset.k === 'client') state.ff.brand = 'all'; render({ keepScroll: true }); },
   tf: el => { state.tf[el.dataset.k] = el.value; if (el.dataset.k === 'client') state.tf.brand = 'all'; render({ keepScroll: true }); },
   'project-status': async el => { const b = currentBrand(); if (!b) return; await write('brands', 'PATCH', { project_status: el.value }, eq('id', b.id)); await refreshData(); message('Estado actualizado.'); },
   'delivery-status': async el => { if (!isAdmin()) return; await write('plan_deliveries', 'PATCH', { status: el.value, completed_at: el.value === 'completed' ? new Date().toISOString() : null }, eq('id', el.dataset.id)); await refreshData(); message('Trabajo actualizado.'); }

@@ -1,8 +1,8 @@
 // LE STUDIO Social OS — service worker v2.8.0
 // Estrategia: red primero para todo lo del propio sitio (así cada despliegue llega al instante)
 // y caché solo como respaldo sin conexión. Nunca se cachea Supabase ni nada de otro origen.
-const CACHE = 'ls-social-os-v3.0.1';
-const SHELL = ['/', '/index.html', '/styles.css?v=301', '/ui.css?v=301', '/notice.css?v=301', '/app.js?v=301', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/logo-le-studio.png', '/logo-le-studio-white.png'];
+const CACHE = 'ls-social-os-v3.0.2';
+const SHELL = ['/', '/index.html', '/styles.css?v=302', '/ui.css?v=302', '/notice.css?v=302', '/app.js?v=302', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/logo-le-studio.png', '/logo-le-studio-white.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(SHELL.map(u => c.add(u).catch(() => { })))).then(() => self.skipWaiting()));
